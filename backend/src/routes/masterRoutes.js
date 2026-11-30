@@ -20,7 +20,11 @@ const router = express.Router();
 const categoryCtrl = new MasterDataController('categories', ['name']);
 const productCtrl = new MasterDataController('products', ['name', 'product_code', 'barcode']);
 const supplierCtrl = new MasterDataController('suppliers', ['name', 'contact_person', 'phone', 'email']);
-const customerCtrl = new MasterDataController('customers', ['name', 'contact_person', 'phone', 'email', 'customer_type']);
+const customerCtrl = new MasterDataController('customers', ['name', 'contact_person', 'phone', 'email', 'customer_type', 'township_name', 'city_name', 'division_name']);
+// Customer areas (migration 039): Division -> City -> Township.
+const divisionCtrl = new MasterDataController('divisions', ['name']);
+const cityCtrl = new MasterDataController('cities', ['name', 'division_name']);
+const townshipCtrl = new MasterDataController('townships', ['name', 'city_name', 'division_name']);
 const warehouseCtrl = new MasterDataController('warehouses', ['name', 'location', 'warehouse_type']);
 const accountCtrl = new MasterDataController('accounts', ['name', 'bank_name', 'account_number']);
 const paymentMethodCtrl = new MasterDataController('payment_methods', ['name', 'code', 'description']);
@@ -32,6 +36,9 @@ router.use('/categories', verifyToken, createMasterRouter(categoryCtrl, MANAGE_C
 router.use('/products', verifyToken, createMasterRouter(productCtrl, MANAGE_PRODUCTS));
 router.use('/suppliers', verifyToken, createMasterRouter(supplierCtrl, MANAGE_SUPPLIERS));
 router.use('/customers', verifyToken, createMasterRouter(customerCtrl, MANAGE_CUSTOMERS));
+router.use('/divisions', verifyToken, createMasterRouter(divisionCtrl, MANAGE_CUSTOMERS));
+router.use('/cities', verifyToken, createMasterRouter(cityCtrl, MANAGE_CUSTOMERS));
+router.use('/townships', verifyToken, createMasterRouter(townshipCtrl, MANAGE_CUSTOMERS));
 router.use('/warehouses', verifyToken, createMasterRouter(warehouseCtrl, MANAGE_WAREHOUSES));
 router.use('/accounts', verifyToken, createMasterRouter(accountCtrl, MANAGE_ACCOUNTS));
 router.use('/payment-methods', verifyToken, createMasterRouter(paymentMethodCtrl, MANAGE_PAYMENT_METHODS));

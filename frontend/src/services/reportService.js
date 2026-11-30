@@ -37,7 +37,7 @@ export const fetchStockMovement = async (token, params) => buildRequest(withQuer
 export const fetchPurchaseSummary = async (token, params) => buildRequest(withQuery(`${API_ROOT}/reports/purchase-summary`, params), token);
 export const fetchProductionSummary = async (token, params) => buildRequest(withQuery(`${API_ROOT}/reports/production-summary`, params), token);
 export const fetchSalesSummary = async (token, params) => buildRequest(withQuery(`${API_ROOT}/reports/sales-summary`, params), token);
-export const fetchOutstanding = async (token) => buildRequest(`${API_ROOT}/reports/outstanding`, token);
+export const fetchOutstanding = async (token, params) => buildRequest(withQuery(`${API_ROOT}/reports/outstanding`, params), token);
 export const fetchProfitLoss = async (token, params) => buildRequest(withQuery(`${API_ROOT}/reports/profit-loss`, params), token);
 export const fetchStockLedger = async (token, params) => buildRequest(withQuery(`${API_ROOT}/stock-ledger/ledger`, params), token);
 export const fetchTaxSummary = async (token, params) => buildRequest(withQuery(`${API_ROOT}/reports/tax-summary`, params), token);
@@ -69,6 +69,10 @@ export const fetchBalanceSheet = async (token, params) => buildRequest(withQuery
 export const fetchJournalRegister = async (token, params) => buildRequest(withQuery(`${API_ROOT}/reports/journal-register`, params), token);
 export const fetchSalesByCategory = async (token, params) => buildRequest(withQuery(`${API_ROOT}/reports/sales-by-category`, params), token);
 export const fetchPaymentMethodAnalysis = async (token, params) => buildRequest(withQuery(`${API_ROOT}/reports/payment-method-analysis`, params), token);
+// Customer areas - market analysis (migration 039).
+export const fetchSalesByArea = async (token, params) => buildRequest(withQuery(`${API_ROOT}/reports/sales-by-area`, params), token);
+export const fetchSalesByAreaProduct = async (token, params) => buildRequest(withQuery(`${API_ROOT}/reports/sales-by-area-product`, params), token);
+export const fetchOutstandingByArea = async (token, params) => buildRequest(withQuery(`${API_ROOT}/reports/outstanding-by-area`, params), token);
 
 // Products, warehouses, customers and suppliers are shared lookups, reused rather than duplicated here.
 export { fetchProducts, fetchWarehouses } from './procurementService';

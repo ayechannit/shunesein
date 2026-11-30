@@ -1,13 +1,91 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { SearchableSelect } from './masterData/MasterDataPrimitives';
 import { fetchTrips } from '../services/routeService';
+import { fetchAreas } from '../services/salesService';
 import { formatDate } from '../utils/datetime';
 
 // Shared From / To / Customer / Warehouse / Route Trip filters for the Sale
 // Orders and Sales Invoices lists and the sales reports. Dates stay plain
 // YYYY-MM-DD strings from <input type="date"> - never converted to a JS Date.
 
-export const emptySalesFilters = () => ({ from: '', to: '', customer_id: '', warehouse_id: '', route_trip_id: '', salesperson_id: '' });
+export const emptySalesFilters = () => ({
+  from: '', to: '', customer_id: '', warehouse_id: '', route_trip_id: '', salesperson_id: '',
+  division_id: '', city_id: '', township_id: '',
+});
+
+// Customer area lists (Division > City > Township, migration 039).
+export const useAreaOptions = (token) => {
+  const [areas, setAreas] = useState({ divisions: [], cities: [], townships: [] });
+  useEffect(() => {
+    if (!token) return undefined;
+    let cancelled = false;
+    fetchAreas(token)
+      .then((data) => { if (!cancelled) setAreas(data); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [token]);
+  return areas;
+};
+
+// Division / City / Township pickers. Each list narrows to the one above it,
+// and changing a level clears the levels below it. Hidden until areas exist.
+export const AreaFilterFields = ({ values, onChange, areas }) => {
+  const divisionOptions = useMemo(
+    () => (areas?.divisions || []).map((d) => ({ value: String(d.id), label: d.name })),
+    [areas],
+  );
+  const cityOptions = useMemo(
+    () => (areas?.cities || [])
+      .filter((c) => !values.division_id || String(c.division_id) === String(values.division_id))
+      .map((c) => ({ value: String(c.id), label: values.division_id ? c.name : (c.full_name || c.name) })),
+    [areas, values.division_id],
+  );
+  const townshipOptions = useMemo(
+    () => (areas?.townships || [])
+      .filter((t) => (!values.city_id || String(t.city_id) === String(values.city_id))
+        && (!values.division_id || String(t.division_id) === String(values.division_id)))
+      .map((t) => ({ value: String(t.id), label: values.city_id ? t.name : (t.full_name || t.name) })),
+    [areas, values.division_id, values.city_id],
+  );
+  if (!areas?.divisions?.length) return null;
+  return (
+    <>
+      <div className="form-field sales-filter-field">
+        <label>Division</label>
+        <SearchableSelect
+          value={values.division_id || ''}
+          onChange={(v) => { onChange('city_id', ''); onChange('township_id', ''); onChange('division_id', v); }}
+          options={divisionOptions}
+          placeholder="All divisions"
+          searchPlaceholder="Search divisions..."
+          allowEmpty
+        />
+      </div>
+      <div className="form-field sales-filter-field">
+        <label>City</label>
+        <SearchableSelect
+          value={values.city_id || ''}
+          onChange={(v) => { onChange('township_id', ''); onChange('city_id', v); }}
+          options={cityOptions}
+          placeholder="All cities"
+          searchPlaceholder="Search cities..."
+          allowEmpty
+        />
+      </div>
+      <div className="form-field sales-filter-field">
+        <label>Township</label>
+        <SearchableSelect
+          value={values.township_id || ''}
+          onChange={(v) => onChange('township_id', v)}
+          options={townshipOptions}
+          placeholder="All townships"
+          searchPlaceholder="Search townships..."
+          allowEmpty
+        />
+      </div>
+    </>
+  );
+};
 
 export const hasSalesFilters = (filters) => Object.values(filters).some(Boolean);
 
@@ -36,6 +114,7 @@ export const SalesFilterFields = ({
   warehouses = [],
   tripOptions = [],
   salespeople = [],
+  areas = null,
   showDates = true,
   showWarehouse = true,
   showRouteTrip = true,
@@ -84,6 +163,7 @@ export const SalesFilterFields = ({
           <SearchableSelect value={values.salesperson_id} onChange={(v) => onChange('salesperson_id', v)} options={salespersonOptions} placeholder="All salespeople" searchPlaceholder="Search salespeople..." allowEmpty />
         </div>
       ) : null}
+      <AreaFilterFields values={values} onChange={onChange} areas={areas} />
       {showRouteTrip && tripOptions.length > 0 ? (
         <div className="form-field sales-filter-field">
           <label>Route Trip</label>

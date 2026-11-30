@@ -88,6 +88,10 @@ module.exports = {
   VIEW_REPORT_JOURNAL_REGISTER: 'view_report_journal_register',
   VIEW_REPORT_SALES_BY_CATEGORY: 'view_report_sales_by_category',
   VIEW_REPORT_PAYMENT_METHOD_ANALYSIS: 'view_report_payment_method_analysis',
+  // Customer areas (migration 039).
+  VIEW_REPORT_SALES_BY_AREA: 'view_report_sales_by_area',
+  VIEW_REPORT_SALES_BY_AREA_PRODUCT: 'view_report_sales_by_area_product',
+  VIEW_REPORT_OUTSTANDING_BY_AREA: 'view_report_outstanding_by_area',
   VIEW_AUDIT_LOG: 'view_audit_log',
   MANAGE_PRICE_LEVELS: 'manage_price_levels',
   // Every transaction module below used to gate create/edit/delete with one

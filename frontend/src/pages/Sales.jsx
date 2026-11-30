@@ -61,7 +61,7 @@ import {
 import { fetchPrintPageSetups, toPageSettings } from '../services/printSetupService';
 import { fetchUsersForFilter } from '../services/auditService';
 import { fetchOpenTrips } from '../services/routeService';
-import { SalesFilterFields, emptySalesFilters, hasSalesFilters, useRouteTripOptions } from '../components/SalesFilters';
+import { SalesFilterFields, emptySalesFilters, hasSalesFilters, useRouteTripOptions, useAreaOptions } from '../components/SalesFilters';
 import { openPrintDocument } from '../utils/printDocument';
 import { formatDate, formatDateTime, todayLocal as today } from '../utils/datetime';
 
@@ -530,6 +530,8 @@ const Sales = ({ token, onLogout, embedded = false, defaultTab = 'orders', hasPe
   const [invoicesSummary, setInvoicesSummary] = useState(null);
   // Route Trip filter only matters on the invoices list.
   const routeTripFilterOptions = useRouteTripOptions(defaultTab === 'invoices' ? token : null);
+  // Division / City / Township filters on both lists (migration 039).
+  const areaOptions = useAreaOptions(defaultTab === 'invoices' || defaultTab === 'orders' ? token : null);
   const [invoicesSort, setInvoicesSort] = useState('id-desc');
   const [invoicesLoading, setInvoicesLoading] = useState(false);
   const [invoicesError, setInvoicesError] = useState('');
@@ -664,6 +666,9 @@ const Sales = ({ token, onLogout, embedded = false, defaultTab = 'orders', hasPe
         from: ordersFilters.from,
         to: ordersFilters.to,
         customer_id: ordersFilters.customer_id,
+        division_id: ordersFilters.division_id,
+        city_id: ordersFilters.city_id,
+        township_id: ordersFilters.township_id,
         sortBy: ordersSort.split('-')[0],
         order: ordersSort.split('-')[1].toUpperCase(),
       });
@@ -1398,7 +1403,7 @@ const Sales = ({ token, onLogout, embedded = false, defaultTab = 'orders', hasPe
   // Quick "New customer" from inside the order/invoice form, so staff don't
   // have to leave a half-filled invoice to add a walk-in customer.
   const canCreateCustomers = hasPermission('manage_customers');
-  const emptyQuickCustomer = { name: '', phone: '', customer_type: '', address: '' };
+  const emptyQuickCustomer = { name: '', township_id: '', phone: '', customer_type: '', address: '' };
   const [quickCustomerOpen, setQuickCustomerOpen] = useState(false);
   const [quickCustomer, setQuickCustomer] = useState(emptyQuickCustomer);
   const [quickCustomerErrors, setQuickCustomerErrors] = useState({});
@@ -1412,11 +1417,15 @@ const Sales = ({ token, onLogout, embedded = false, defaultTab = 'orders', hasPe
 
   const saveQuickCustomer = async () => {
     const name = quickCustomer.name.trim();
-    if (!name) {
-      setQuickCustomerErrors({ name: 'Name is required.' });
+    const errors = {};
+    if (!name) errors.name = 'Name is required.';
+    // Township is required for every customer (market analysis, migration 039).
+    if (!quickCustomer.township_id) errors.township_id = 'Township is required.';
+    if (Object.keys(errors).length > 0) {
+      setQuickCustomerErrors(errors);
       return;
     }
-    const payload = { name };
+    const payload = { name, township_id: Number(quickCustomer.township_id) };
     ['phone', 'customer_type', 'address'].forEach((key) => {
       const value = quickCustomer[key].trim();
       if (value) payload[key] = value;
@@ -1825,6 +1834,7 @@ const Sales = ({ token, onLogout, embedded = false, defaultTab = 'orders', hasPe
             {quickCustomerErrors.submit ? <div className="status-banner status-banner-error form-field-full">{quickCustomerErrors.submit}</div> : null}
             {[
               { key: 'name', label: 'Name', type: 'text', required: true, placeholder: 'Customer name' },
+              { key: 'township_id', label: 'Township', type: 'searchable-select', required: true, placeholder: 'Select township (city, division)', searchPlaceholder: 'Search township or city...' },
               { key: 'phone', label: 'Phone', type: 'text', placeholder: 'Optional phone number' },
               { key: 'customer_type', label: 'Customer Type', type: 'text', placeholder: 'Retail, wholesale...' },
               { key: 'address', label: 'Address', type: 'textarea', rows: 2, span: 2, placeholder: 'Optional address' },
@@ -1834,6 +1844,7 @@ const Sales = ({ token, onLogout, embedded = false, defaultTab = 'orders', hasPe
                 field={{ ...field, key: `quick_customer_${field.key}` }}
                 value={quickCustomer[field.key]}
                 error={quickCustomerErrors[field.key]}
+                options={field.key === 'township_id' ? (areaOptions.townships || []).map((t) => ({ value: String(t.id), label: t.full_name || t.name })) : undefined}
                 onChange={(_, value) => setQuickCustomer((previous) => ({ ...previous, [field.key]: value }))}
               />
             ))}
@@ -2506,6 +2517,7 @@ const Sales = ({ token, onLogout, embedded = false, defaultTab = 'orders', hasPe
             warehouses={warehouses}
             tripOptions={routeTripFilterOptions}
             salespeople={salespeople}
+            areas={areaOptions}
             showWarehouse={listType !== 'orders'}
             showRouteTrip={listType !== 'orders'}
             showSalesperson={listType !== 'orders'}

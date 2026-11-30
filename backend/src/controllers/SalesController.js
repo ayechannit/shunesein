@@ -6,6 +6,7 @@ const HttpError = require('../utils/HttpError');
 const { roleHasPermission } = require('../middleware/auth');
 const { MANAGE_SALES_INVOICES_EDIT_PAID, MANAGE_SALES_INVOICES_DELETE_PAID } = require('../utils/permissions');
 const { recordPayment } = require('./PaymentController');
+const { customerAreaFilter } = require('../utils/customerArea');
 
 // "Needs delivery" + where to deliver, shared by sale orders and invoices.
 // The form pre-fills address/phone from the customer, but they are stored
@@ -35,6 +36,13 @@ const buildListWhere = (query, alias, numberColumn, filterDefs) => {
     } else if (kind === 'id' && Number.isInteger(Number(raw)) && Number(raw) > 0) {
       params.push(Number(raw));
       clauses.push(`${alias}.${column} = $${params.length}`);
+    } else if (kind === 'area') {
+      // ?division_id / ?city_id / ?township_id on the customer (migration 039).
+      const area = customerAreaFilter(query, `${alias}.${column}`, params.length + 1);
+      if (area.sql) {
+        params.push(...area.params);
+        clauses.push(area.sql.replace(/^ AND /, ''));
+      }
     }
   }
   return { whereClause: clauses.length ? `WHERE ${clauses.join(' AND ')}` : '', params };
@@ -61,6 +69,7 @@ class SalesController {
         ['from', 'order_date', 'from'],
         ['to', 'order_date', 'to'],
         ['customer_id', 'customer_id', 'id'],
+        ['area', 'customer_id', 'area'],
       ]);
 
       const allowedSortColumns = ['id', 'so_number', 'customer_id', 'order_date', 'total_amount', 'discount_amount', 'net_amount', 'status', 'created_at'];
@@ -277,6 +286,7 @@ class SalesController {
         ['warehouse_id', 'warehouse_id', 'id'],
         ['route_trip_id', 'route_trip_id', 'id'],
         ['salesperson_id', 'salesperson_id', 'id'],
+        ['area', 'customer_id', 'area'],
       ]);
 
       const allowedSortColumns = ['id', 'invoice_number', 'customer_id', 'warehouse_id', 'invoice_date', 'total_amount', 'discount_amount', 'tax_amount', 'net_amount', 'payment_status', 'created_at'];

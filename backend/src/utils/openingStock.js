@@ -9,7 +9,7 @@
 const HttpError = require('./HttpError');
 const recordStockTransaction = require('./stockLogger');
 const logAction = require('./auditLogger');
-const { postJournalEntry, ACCOUNT_CODES } = require('./journalPoster');
+const { postJournalEntry, reverseJournalEntries, ACCOUNT_CODES } = require('./journalPoster');
 
 const STOCK_HEADER = /^stock\s*:\s*(.+)$/i;
 const stockColumnName = (warehouse) => `stock: ${warehouse.name}`;
@@ -149,6 +149,180 @@ const applyOpeningStock = async (client, { entries, date, userId }) => {
   return { adjustments, changedLines };
 };
 
+// Tables that reference products, with the name shown when one of them blocks
+// a product delete. Price tables cascade on their own; the three stock tables
+// are handled by removeUnusedOpeningStock() below.
+const PRODUCT_USAGE_TABLES = [
+  ['sales_items', 'Sales Invoices'],
+  ['sale_order_items', 'Sale Orders'],
+  ['sales_return_items', 'Sales Returns'],
+  ['purchase_items', 'Purchases'],
+  ['purchase_order_items', 'Purchase Orders'],
+  ['purchase_return_items', 'Purchase Returns'],
+  ['goods_receipt_items', 'Goods Receipts'],
+  ['goods_return_items', 'Goods Returns'],
+  ['stock_transfer_items', 'Stock Transfers'],
+  ['production_raw_materials', 'Production (raw materials)'],
+  ['production_finished_goods', 'Production (finished goods)'],
+  ['route_trip_load_items', 'Route Trips (loading)'],
+  ['route_trip_stock_counts', 'Route Trips (stock count)'],
+];
+
+// Before a product is deleted: if its only history is opening stock from the
+// Products import that has never moved, remove that opening stock (adjustment
+// lines, stock levels, stock-ledger rows) and take its value back out of the
+// GL (Inventory / Owner's Equity). Anything else - the product is on an
+// invoice, purchase, transfer, trip, production batch, a normal stock
+// adjustment, or its stock has moved - throws a 409 naming what uses it.
+// Returns the number of opening-stock lines removed.
+const removeUnusedOpeningStock = async (client, { product, userId }) => {
+  const productId = product.id;
+  const label = product.product_code ? `${product.product_code} ${product.name}` : product.name;
+
+  const usedIn = [];
+  for (const [table, name] of PRODUCT_USAGE_TABLES) {
+    // Skip a table not created on this install (a failed query would abort the transaction).
+    const present = await client.query('SELECT to_regclass($1) IS NOT NULL AS ok', [table]);
+    if (!present.rows[0].ok) continue;
+    const exists = await client.query(
+      `SELECT EXISTS (SELECT 1 FROM ${table} WHERE product_id = $1) AS used`,
+      [productId]
+    );
+    if (exists.rows[0].used) usedIn.push(name);
+  }
+  const otherAdjustments = await client.query(
+    `SELECT EXISTS (SELECT 1 FROM stock_adjustment_items WHERE product_id = $1 AND type IS DISTINCT FROM 'opening') AS used`,
+    [productId]
+  );
+  if (otherAdjustments.rows[0].used) usedIn.push('Stock Adjustments');
+  if (usedIn.length > 0) {
+    throw new HttpError(409, `Cannot delete product "${label}": it is used in ${usedIn.join(', ')}. Products with transactions can't be deleted.`);
+  }
+
+  const items = await client.query(
+    `SELECT sai.id, sai.adjustment_id, sai.quantity, sa.warehouse_id, sa.adjustment_number, sa.date
+     FROM stock_adjustment_items sai
+     JOIN stock_adjustments sa ON sa.id = sai.adjustment_id
+     WHERE sai.product_id = $1
+     ORDER BY sai.adjustment_id
+     FOR UPDATE OF sa`,
+    [productId]
+  );
+
+  // Every stock-ledger row must be one of these opening lines - anything else
+  // (sale, transfer, adjustment reversal...) means the stock has moved.
+  const openingByAdjustment = new Map();
+  items.rows.forEach((item) => {
+    const key = `${item.adjustment_id}:${item.warehouse_id}`;
+    openingByAdjustment.set(key, (openingByAdjustment.get(key) || 0) + Number(item.quantity));
+  });
+  const ledger = await client.query(
+    `SELECT warehouse_id, reference_id, transaction_type, SUM(quantity_change) AS qty
+     FROM stock_transactions WHERE product_id = $1
+     GROUP BY warehouse_id, reference_id, transaction_type`,
+    [productId]
+  );
+  const moved = ledger.rows.some((row) => {
+    if (row.transaction_type !== 'adjustment') return true;
+    const expected = openingByAdjustment.get(`${row.reference_id}:${row.warehouse_id}`);
+    return expected === undefined || Math.abs(expected - Number(row.qty)) > 0.001;
+  });
+  const levels = await client.query(
+    'SELECT warehouse_id, quantity FROM stock_levels WHERE product_id = $1 FOR UPDATE',
+    [productId]
+  );
+  const openingByWarehouse = new Map();
+  items.rows.forEach((item) => {
+    openingByWarehouse.set(item.warehouse_id, (openingByWarehouse.get(item.warehouse_id) || 0) + Number(item.quantity));
+  });
+  const levelsMoved = levels.rows.some(
+    (row) => Math.abs(Number(row.quantity) - (openingByWarehouse.get(row.warehouse_id) || 0)) > 0.001
+  );
+  if (moved || levelsMoved) {
+    throw new HttpError(409, `Cannot delete product "${label}": its stock has moved since the opening stock was entered. Products with transactions can't be deleted.`);
+  }
+
+  if (items.rows.length === 0) {
+    // No opening stock: only clear zero stock rows (e.g. left by an import).
+    await client.query('DELETE FROM stock_transactions WHERE product_id = $1', [productId]);
+    await client.query('DELETE FROM stock_levels WHERE product_id = $1', [productId]);
+    return 0;
+  }
+
+  const costPrice = Number(product.cost_price || 0);
+  const adjustmentIds = [...new Set(items.rows.map((item) => item.adjustment_id))];
+  for (const adjustmentId of adjustmentIds) {
+    const own = items.rows.filter((item) => item.adjustment_id === adjustmentId);
+    const { adjustment_number: number, date } = own[0];
+    const ownValue = own.reduce((sum, item) => sum + Number(item.quantity) * costPrice, 0);
+    const allValue = await client.query(
+      `SELECT COALESCE(SUM(sai.quantity * COALESCE(p.cost_price, 0)), 0) AS total
+       FROM stock_adjustment_items sai JOIN products p ON p.id = sai.product_id
+       WHERE sai.adjustment_id = $1`,
+      [adjustmentId]
+    );
+    const adjustmentValue = Number(allValue.rows[0].total);
+
+    // Net Inventory value of the adjustment's live journal entry, before removal.
+    const live = await client.query(
+      `SELECT COALESCE(SUM(jel.debit - jel.credit), 0) AS net
+       FROM journal_entry_lines jel
+       JOIN chart_of_accounts coa ON coa.id = jel.account_id AND coa.code = $3
+       WHERE jel.journal_entry_id = (
+         SELECT je.id FROM journal_entries je
+         WHERE je.reference_type = $1 AND je.reference_id = $2
+         ORDER BY je.id DESC LIMIT 1
+       )`,
+      ['stock_adjustment', adjustmentId, ACCOUNT_CODES.INVENTORY]
+    );
+    const liveNet = Number(live.rows[0]?.net || 0);
+    // This product's share of what was actually posted. Its share is taken at
+    // current cost prices, so it is exact while costs are unchanged and never
+    // removes more than the entry holds (e.g. imported at cost 0 = nothing posted).
+    const productValue = adjustmentValue === 0
+      ? 0
+      : Math.round(liveNet * (ownValue / adjustmentValue) * 100) / 100;
+
+    await client.query('DELETE FROM stock_adjustment_items WHERE id = ANY($1::int[])', [own.map((item) => item.id)]);
+    const remaining = await client.query('SELECT COUNT(*)::int AS n FROM stock_adjustment_items WHERE adjustment_id = $1', [adjustmentId]);
+
+    if (liveNet !== 0 || productValue !== 0) {
+      // Reverse the adjustment's entry, then (if other products are still on it)
+      // post it again without this product's value. Keeping one live entry per
+      // adjustment means deleting the adjustment later still reverses correctly.
+      await reverseJournalEntries(client, {
+        referenceType: 'stock_adjustment',
+        referenceId: adjustmentId,
+        description: `Deleted product ${label} - opening stock removed from ${number}`,
+        createdBy: userId,
+      });
+      const net = Math.round((liveNet - productValue) * 100) / 100;
+      if (remaining.rows[0].n > 0 && net !== 0) {
+        await postJournalEntry(client, {
+          date,
+          referenceType: 'stock_adjustment',
+          referenceId: adjustmentId,
+          description: `Opening Stock ${number} (without deleted product ${label})`,
+          createdBy: userId,
+          lines: [
+            { code: ACCOUNT_CODES.INVENTORY, debit: net > 0 ? net : 0, credit: net < 0 ? -net : 0 },
+            { code: ACCOUNT_CODES.OWNERS_EQUITY, debit: net < 0 ? -net : 0, credit: net > 0 ? net : 0 },
+          ],
+        });
+      }
+    }
+
+    if (remaining.rows[0].n === 0) {
+      const adjustment = await client.query('DELETE FROM stock_adjustments WHERE id = $1 RETURNING *', [adjustmentId]);
+      await logAction(userId, 'DELETE', 'stock_adjustments', adjustmentId, adjustment.rows[0], null, client);
+    }
+  }
+
+  await client.query('DELETE FROM stock_transactions WHERE product_id = $1', [productId]);
+  await client.query('DELETE FROM stock_levels WHERE product_id = $1', [productId]);
+  return items.rows.length;
+};
+
 // Current stock per product per warehouse: { [productId]: { [warehouseId]: qty } }
 const loadStockMatrix = async (queryable) => {
   const result = await queryable.query('SELECT product_id, warehouse_id, quantity FROM stock_levels');
@@ -168,5 +342,6 @@ module.exports = {
   parseQuantity,
   normalizeOpeningDate,
   applyOpeningStock,
+  removeUnusedOpeningStock,
   loadStockMatrix,
 };

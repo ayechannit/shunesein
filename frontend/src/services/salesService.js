@@ -134,6 +134,17 @@ export const fetchCustomers = async (token) => {
   return response.data || [];
 };
 
+// Customer areas (Division > City > Township, migration 039) for pickers and
+// filters. Each list is small (Myanmar has a few hundred townships).
+export const fetchAreas = async (token) => {
+  const get = async (path) => {
+    const response = await buildRequest(`${API_ROOT}/master/${path}?page=1&limit=2000&search=&sortBy=name&order=ASC`, token);
+    return response.data || [];
+  };
+  const [divisions, cities, townships] = await Promise.all([get('divisions'), get('cities'), get('townships')]);
+  return { divisions, cities, townships };
+};
+
 // Quick-add from the Sale Order / Sales Invoice form. Same endpoint as the
 // Customers master page; requires the manage_customers permission.
 export const createCustomer = async (token, payload) =>

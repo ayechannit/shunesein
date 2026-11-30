@@ -307,6 +307,13 @@ function iconForModule(moduleKey) {
       return 'truck';
     case 'customers':
       return 'users';
+    case 'divisions':
+    case 'cities':
+    case 'townships':
+    case 'report-sales-by-area':
+    case 'report-sales-by-area-product':
+    case 'report-outstanding-by-area':
+      return 'mapPin';
     case 'warehouses':
       return 'warehouse';
     case 'accounts':
@@ -726,6 +733,19 @@ const MasterDataManagement = ({ token, onLogout }) => {
     }));
   };
 
+  // Divisions / Cities / Townships feed the Customers form and filters (and
+  // each other's): after any change to them, reload the cached lists.
+  const dropStaleAreaLookups = () => {
+    if (!['divisions', 'cities', 'townships'].includes(activeModuleKey)) return;
+    const areaLookups = MASTER_DATA_MODULES.customers.lookups || [];
+    areaLookups.forEach((lookupConfig) => {
+      if (!lookupCache[lookupConfig.key]) return;
+      buildRequest(`${lookupConfig.apiBase}?page=1&limit=1000&search=&sortBy=id&order=ASC`, token)
+        .then((response) => setLookupCache((previous) => ({ ...previous, [lookupConfig.key]: response.data || [] })))
+        .catch(() => {});
+    });
+  };
+
   const setFilterValue = (key, value) => {
     updateActiveState((previous) => ({
       ...previous,
@@ -825,6 +845,7 @@ const MasterDataManagement = ({ token, onLogout }) => {
       });
 
       const nextState = { ...moduleStates[activeModuleKey], loading: true };
+      dropStaleAreaLookups();
       await loadModuleData(activeModuleKey, nextState);
     } catch (error) {
       if (error.status === 401) {
@@ -848,16 +869,21 @@ const MasterDataManagement = ({ token, onLogout }) => {
     updateActiveState({ saving: true, error: '', success: '' });
 
     try {
-      await buildRequest(`${activeModule.apiBase}/${activeState.deleteTarget.id}`, token, {
+      const result = await buildRequest(`${activeModule.apiBase}/${activeState.deleteTarget.id}`, token, {
         method: 'DELETE',
       });
+      // Products: the server says when the product's opening stock was removed too.
+      const stockNote = typeof result?.message === 'string' && result.message.includes('opening stock')
+        ? ` ${result.message.replace(/^Deleted successfully\.\s*/, '')}`
+        : '';
 
       updateActiveState({
         saving: false,
         deleteTarget: null,
-        success: `${activeModule.label} deleted.`,
+        success: `${activeModule.label} deleted.${stockNote}`,
       });
 
+      dropStaleAreaLookups();
       await loadModuleData(activeModuleKey, { ...activeState, loading: true });
     } catch (error) {
       if (error.status === 401) {
@@ -908,6 +934,7 @@ const MasterDataManagement = ({ token, onLogout }) => {
       });
 
       updateActiveState({ saving: false, success: response?.message || `${activeModule.label} imported.` });
+      dropStaleAreaLookups();
       await loadModuleData(activeModuleKey, { ...activeState, loading: true });
     } catch (error) {
       if (error.status === 401) {
@@ -1253,6 +1280,7 @@ const MasterDataManagement = ({ token, onLogout }) => {
 
       closePricingDialog();
       updateActiveState({ success: 'Price updated.' });
+      dropStaleAreaLookups();
       await loadModuleData(activeModuleKey, { ...activeState, loading: true });
     } catch (error) {
       if (error.status === 401) {
@@ -1271,6 +1299,7 @@ const MasterDataManagement = ({ token, onLogout }) => {
     try {
       await buildRequest(`${activeModule.apiBase}/${record.id}/set-default`, token, { method: 'POST' });
       updateActiveState({ success: `"${record.name}" is now the default print page setup.` });
+      dropStaleAreaLookups();
       await loadModuleData(activeModuleKey, { ...activeState, loading: true });
     } catch (error) {
       if (error.status === 401) {
@@ -1547,19 +1576,34 @@ const MasterDataManagement = ({ token, onLogout }) => {
                 }))
               }
               sortOptions={sortOptionsForConfig(activeModule)}
-              filters={(activeModule.filters || []).map((filter) => ({
-                key: filter.key,
-                label: filter.label,
-                value: activeState.filterValues?.[filter.key] ?? '',
-                onChange: (value) => setFilterValue(filter.key, value),
-                options: [
-                  { label: filter.allLabel || 'All', value: '' },
-                  ...(lookupCache[filter.lookupKey] || []).map((item) => ({
-                    label: item.name,
-                    value: String(item.id),
-                  })),
-                ],
-              }))}
+              filters={(activeModule.filters || []).map((filter) => {
+                // Cascading filters (Division > City > Township): a child list only
+                // shows items under the chosen parent, and changing a parent clears
+                // the filters below it (`clears`).
+                const values = activeState.filterValues || {};
+                const items = (lookupCache[filter.lookupKey] || []).filter((item) => {
+                  if (filter.parentFilter && values[filter.parentFilter] && String(item[filter.parentField]) !== String(values[filter.parentFilter])) return false;
+                  if (filter.grandParentFilter && values[filter.grandParentFilter] && String(item[filter.grandParentField]) !== String(values[filter.grandParentFilter])) return false;
+                  return true;
+                });
+                return {
+                  key: filter.key,
+                  label: filter.label,
+                  searchable: filter.searchable,
+                  value: values[filter.key] ?? '',
+                  onChange: (value) => {
+                    if (filter.clears) filter.clears.forEach((childKey) => setFilterValue(childKey, ''));
+                    setFilterValue(filter.key, value);
+                  },
+                  options: [
+                    { label: filter.allLabel || 'All', value: '' },
+                    ...items.map((item) => ({
+                      label: item[filter.labelKey || 'name'],
+                      value: String(item.id),
+                    })),
+                  ],
+                };
+              })}
               extraActions={
                 <button type="button" className="master-button master-button-secondary" onClick={() => loadModuleData(activeModuleKey, activeState)} title="Refresh">
                   <RefreshIcon className="button-icon" />

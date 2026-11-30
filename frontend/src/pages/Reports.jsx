@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import '../styles/Procurement.css';
 import { PageHeader, AppButton, SearchableSelect, Pagination, DownloadIcon } from '../components/masterData/MasterDataPrimitives';
-import { SalesFilterFields, emptySalesFilters, useRouteTripOptions } from '../components/SalesFilters';
+import { SalesFilterFields, AreaFilterFields, emptySalesFilters, useRouteTripOptions, useAreaOptions } from '../components/SalesFilters';
 import {
   fetchCurrentStock,
   fetchLowStock,
@@ -41,6 +41,9 @@ import {
   fetchJournalRegister,
   fetchSalesByCategory,
   fetchPaymentMethodAnalysis,
+  fetchSalesByArea,
+  fetchSalesByAreaProduct,
+  fetchOutstandingByArea,
   fetchProducts,
   fetchWarehouses,
   fetchCustomers,
@@ -117,14 +120,47 @@ const SalesReportFilters = ({ filters, setFilters, lookups }) => (
     customers={lookups.customers}
     warehouses={lookups.warehouses}
     tripOptions={lookups.tripOptions}
+    areas={lookups.areas}
     showDates={false}
   />
 );
+const areaFilterParams = (filters) => ({
+  division_id: filters.division_id || undefined,
+  city_id: filters.city_id || undefined,
+  township_id: filters.township_id || undefined,
+});
 const salesFilterParams = (filters) => ({
   customer_id: filters.customer_id || undefined,
   warehouse_id: filters.warehouse_id || undefined,
   route_trip_id: filters.route_trip_id || undefined,
+  ...areaFilterParams(filters),
 });
+const emptyAreaFilters = () => ({ division_id: '', city_id: '', township_id: '' });
+
+// Division / City / Township as text, for the area reports ("Not set" when a
+// customer has no township yet).
+const AREA_LEVEL_OPTIONS = [
+  { value: 'division', label: 'Division' },
+  { value: 'city', label: 'City' },
+  { value: 'township', label: 'Township' },
+];
+const areaColumns = (level) => [
+  { key: 'division_name', label: 'Division' },
+  ...(level === 'city' || level === 'township' ? [{ key: 'city_name', label: 'City' }] : []),
+  ...(level === 'township' ? [{ key: 'township_name', label: 'Township' }] : []),
+];
+const areaText = (value, row) => (row.area_id === null || row.area_id === undefined ? 'Not set' : (value || '-'));
+const percent = (value) => `${Number(value || 0).toFixed(1)}%`;
+
+const AreaLevelSelect = ({ value, onChange }) => (
+  <div className="form-field">
+    <label>Group by</label>
+    <select value={value} onChange={(e) => onChange(e.target.value)}>
+      {AREA_LEVEL_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+    </select>
+  </div>
+);
+const setFilterKey = (setFilters) => (key, value) => setFilters((previous) => ({ ...previous, [key]: value }));
 
 const ReportShell = ({ loading, error, children }) => (
   <div className="procurement-shell">
@@ -987,9 +1023,10 @@ const SalesSummaryReport = ({ token, onLogout, onSelectCustomer, salesLookups })
 };
 
 // ─────────────────────────── Outstanding ───────────────────────────
-const OutstandingReport = ({ token, onLogout, onSelectCustomer, onSelectSupplier }) => {
+const OutstandingReport = ({ token, onLogout, onSelectCustomer, onSelectSupplier, areas }) => {
   const [partyType, setPartyType] = useState('customer');
   const [appliedPartyType, setAppliedPartyType] = useState('customer');
+  const [areaFilters, setAreaFilters] = useState(emptyAreaFilters);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -998,7 +1035,7 @@ const OutstandingReport = ({ token, onLogout, onSelectCustomer, onSelectSupplier
     setLoading(true);
     setError('');
     try {
-      setData(await fetchOutstanding(token));
+      setData(await fetchOutstanding(token, areaFilterParams(areaFilters)));
     } catch (err) {
       if (err.status === 401) return onLogout();
       setError(err.message || 'Unable to load report');
@@ -1009,7 +1046,10 @@ const OutstandingReport = ({ token, onLogout, onSelectCustomer, onSelectSupplier
 
   useEffect(() => { load(); }, [token]);
 
-  const handleSearch = () => setAppliedPartyType(partyType);
+  const handleSearch = () => {
+    setAppliedPartyType(partyType);
+    load();
+  };
 
   const agingTable = (section, entityLabel, extraColumn, onSelectParty) => (
     <div className="procurement-card">
@@ -1100,6 +1140,9 @@ const OutstandingReport = ({ token, onLogout, onSelectCustomer, onSelectSupplier
             <input type="radio" name="outstanding-party-type" value="supplier" checked={partyType === 'supplier'} onChange={() => setPartyType('supplier')} />
             Supplier
           </label>
+          {partyType === 'customer' ? (
+            <AreaFilterFields values={areaFilters} onChange={setFilterKey(setAreaFilters)} areas={areas} />
+          ) : null}
           <AppButton variant="primary" onClick={handleSearch}>Search</AppButton>
         </div>
         <AppButton variant="secondary" onClick={load}>Refresh</AppButton>
@@ -3054,9 +3097,10 @@ const ExpiryReport = ({ token, onLogout }) => {
 };
 
 // ─────────────────────────── Sales Returns Report ───────────────────────────
-const SalesReturnsReport = ({ token, onLogout }) => {
+const SalesReturnsReport = ({ token, onLogout, areas }) => {
   const [from, setFrom] = useState(firstOfMonth());
   const [to, setTo] = useState(today());
+  const [areaFilters, setAreaFilters] = useState(emptyAreaFilters);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -3065,7 +3109,7 @@ const SalesReturnsReport = ({ token, onLogout }) => {
     setLoading(true);
     setError('');
     try {
-      setData(await fetchSalesReturnsReport(token, { from, to }));
+      setData(await fetchSalesReturnsReport(token, { from, to, ...areaFilterParams(areaFilters) }));
     } catch (err) {
       if (err.status === 401) return onLogout();
       setError(err.message || 'Unable to load report');
@@ -3078,7 +3122,7 @@ const SalesReturnsReport = ({ token, onLogout }) => {
 
   return (
     <>
-      <DateRangeFilter from={from} to={to} onFromChange={setFrom} onToChange={setTo} onApply={load} />
+      <DateRangeFilter from={from} to={to} onFromChange={setFrom} onToChange={setTo} onApply={load} extra={<AreaFilterFields values={areaFilters} onChange={setFilterKey(setAreaFilters)} areas={areas} />} />
       <ReportShell loading={loading} error={error}>
         {data ? (
           <div className="procurement-summary" style={{ marginLeft: 0, marginBottom: '16px' }}>
@@ -3573,6 +3617,319 @@ const SalesByCategoryReport = ({ token, onLogout, salesLookups }) => {
   );
 };
 
+
+// ─────────────────────────── Sales by Area ───────────────────────────
+// Market analysis per Division / City / Township: sales, customers reached
+// (buying customers out of all customers in the area), returns and margin.
+const SalesByAreaReport = ({ token, onLogout, salesLookups }) => {
+  const [from, setFrom] = useState(firstOfMonth());
+  const [to, setTo] = useState(today());
+  const [level, setLevel] = useState('division');
+  const [filters, setFilters] = useState(emptySalesFilters);
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  const load = async () => {
+    setLoading(true);
+    setError('');
+    try {
+      setData(await fetchSalesByArea(token, { from, to, level, ...salesFilterParams(filters) }));
+    } catch (err) {
+      if (err.status === 401) return onLogout();
+      setError(err.message || 'Unable to load report');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => { load(); }, [token]);
+
+  const shownLevel = data?.level || level;
+  const nameColumns = areaColumns(shownLevel);
+  const t = data?.totals;
+
+  return (
+    <>
+      <DateRangeFilter
+        from={from}
+        to={to}
+        onFromChange={setFrom}
+        onToChange={setTo}
+        onApply={load}
+        extra={(
+          <>
+            <AreaLevelSelect value={level} onChange={setLevel} />
+            <SalesReportFilters filters={filters} setFilters={setFilters} lookups={salesLookups} />
+          </>
+        )}
+      />
+      <ReportShell loading={loading} error={error}>
+        {t ? (
+          <div className="procurement-summary" style={{ marginLeft: 0, marginBottom: '16px' }}>
+            <div className="procurement-summary-row"><span>Net Sales</span><strong>{formatNumber(t.net_sales)}</strong></div>
+            <div className="procurement-summary-row"><span>Returns</span><strong>{formatNumber(t.returns_amount)}</strong></div>
+            <div className="procurement-summary-row"><span>Sales after Returns</span><strong>{formatNumber(t.sales_after_returns)}</strong></div>
+            <div className="procurement-summary-row"><span>Margin</span><strong>{formatNumber(t.margin)}</strong></div>
+            <div className="procurement-summary-row"><span>Invoices</span><strong>{t.invoice_count}</strong></div>
+            <div className="procurement-summary-row"><span>Customers buying / all</span><strong>{t.buying_customers} / {t.total_customers}</strong></div>
+          </div>
+        ) : null}
+        <div className="table-headline">
+          <div>
+            <h2>By {AREA_LEVEL_OPTIONS.find((o) => o.value === shownLevel)?.label}</h2>
+            <p>Uses each customer&apos;s current township. Reach = customers who bought / all customers in the area.</p>
+          </div>
+          <ExportCsvButton
+            filename={`sales-by-${shownLevel}.csv`}
+            rows={data?.items || []}
+            columns={[
+              ...nameColumns.map((c) => ({ ...c, value: (row) => areaText(row[c.key], row) })),
+              { key: 'invoice_count', label: 'Invoices' },
+              { key: 'buying_customers', label: 'Customers Buying' },
+              { key: 'total_customers', label: 'Customers in Area' },
+              { key: 'reach_percent', label: 'Reach %', value: (row) => row.reach_percent.toFixed(1) },
+              { key: 'total_quantity', label: 'Quantity' },
+              { key: 'net_sales', label: 'Net Sales' },
+              { key: 'share_percent', label: 'Share %', value: (row) => row.share_percent.toFixed(1) },
+              { key: 'returns_amount', label: 'Returns' },
+              { key: 'sales_after_returns', label: 'Sales after Returns' },
+              { key: 'average_invoice', label: 'Average Invoice' },
+              { key: 'total_cost', label: 'Cost' },
+              { key: 'margin', label: 'Margin' },
+              { key: 'margin_percent', label: 'Margin %', value: (row) => row.margin_percent.toFixed(1) },
+            ]}
+          />
+        </div>
+        {!data || data.items.length === 0 ? <div className="payment-history-empty">No customers or sales for these filters.</div> : (
+          <table className="procurement-items-table">
+            <thead>
+              <tr>
+                {nameColumns.map((c) => <th key={c.key}>{c.label}</th>)}
+                <th>Invoices</th><th>Customers (Reach)</th><th>Quantity</th><th>Net Sales</th><th>Share</th>
+                <th>Returns</th><th>Avg Invoice</th><th>Margin</th><th>Margin %</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.items.map((row) => (
+                <tr key={row.area_id ?? 'none'}>
+                  {nameColumns.map((c) => <td key={c.key} data-label={c.label}>{areaText(row[c.key], row)}</td>)}
+                  <td data-label="Invoices">{row.invoice_count}</td>
+                  <td data-label="Customers (Reach)">{row.buying_customers} / {row.total_customers} ({percent(row.reach_percent)})</td>
+                  <td data-label="Quantity">{formatNumber(row.total_quantity)}</td>
+                  <td data-label="Net Sales" className="item-subtotal">{formatNumber(row.net_sales)}</td>
+                  <td data-label="Share">{percent(row.share_percent)}</td>
+                  <td data-label="Returns">{formatNumber(row.returns_amount)}</td>
+                  <td data-label="Avg Invoice">{formatNumber(row.average_invoice)}</td>
+                  <td data-label="Margin">{formatNumber(row.margin)}</td>
+                  <td data-label="Margin %">{percent(row.margin_percent)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </ReportShell>
+    </>
+  );
+};
+
+// ─────────────────────────── Sales by Area & Product ───────────────────────────
+const SalesByAreaProductReport = ({ token, onLogout, salesLookups, products }) => {
+  const [from, setFrom] = useState(firstOfMonth());
+  const [to, setTo] = useState(today());
+  const [level, setLevel] = useState('division');
+  const [productId, setProductId] = useState('');
+  const [filters, setFilters] = useState(emptySalesFilters);
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  const productOptions = useMemo(
+    () => (products || []).map((p) => ({ value: String(p.id), label: p.product_code ? `${p.product_code} - ${p.name}` : p.name })),
+    [products],
+  );
+
+  const load = async () => {
+    setLoading(true);
+    setError('');
+    try {
+      setData(await fetchSalesByAreaProduct(token, { from, to, level, product_id: productId || undefined, ...salesFilterParams(filters) }));
+    } catch (err) {
+      if (err.status === 401) return onLogout();
+      setError(err.message || 'Unable to load report');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => { load(); }, [token]);
+
+  const shownLevel = data?.level || level;
+  const nameColumns = areaColumns(shownLevel);
+
+  return (
+    <>
+      <DateRangeFilter
+        from={from}
+        to={to}
+        onFromChange={setFrom}
+        onToChange={setTo}
+        onApply={load}
+        extra={(
+          <>
+            <AreaLevelSelect value={level} onChange={setLevel} />
+            <div className="form-field sales-filter-field">
+              <label>Product</label>
+              <SearchableSelect value={productId} onChange={setProductId} options={productOptions} placeholder="All products" searchPlaceholder="Search products..." allowEmpty />
+            </div>
+            <SalesReportFilters filters={filters} setFilters={setFilters} lookups={salesLookups} />
+          </>
+        )}
+      />
+      <ReportShell loading={loading} error={error}>
+        {data ? (
+          <div className="procurement-summary" style={{ marginLeft: 0, marginBottom: '16px' }}>
+            <div className="procurement-summary-row"><span>Total Quantity</span><strong>{formatNumber(data.total_quantity)}</strong></div>
+            <div className="procurement-summary-row"><span>Total Revenue</span><strong>{formatNumber(data.total_revenue)}</strong></div>
+          </div>
+        ) : null}
+        <div className="table-headline">
+          <div>
+            <h2>Products by {AREA_LEVEL_OPTIONS.find((o) => o.value === shownLevel)?.label}</h2>
+            <p>Share = the product&apos;s part of that area&apos;s revenue.</p>
+          </div>
+          <ExportCsvButton
+            filename={`sales-by-${shownLevel}-and-product.csv`}
+            rows={data?.items || []}
+            columns={[
+              ...nameColumns.map((c) => ({ ...c, value: (row) => areaText(row[c.key], row) })),
+              { key: 'product_code', label: 'Product Code' },
+              { key: 'product_name', label: 'Product' },
+              { key: 'unit', label: 'Unit' },
+              { key: 'total_quantity', label: 'Quantity' },
+              { key: 'total_revenue', label: 'Revenue' },
+              { key: 'area_share_percent', label: 'Share of Area %', value: (row) => row.area_share_percent.toFixed(1) },
+              { key: 'invoice_count', label: 'Invoices' },
+              { key: 'buying_customers', label: 'Customers' },
+            ]}
+          />
+        </div>
+        {!data || data.items.length === 0 ? <div className="payment-history-empty">No sales for these filters.</div> : (
+          <table className="procurement-items-table">
+            <thead>
+              <tr>
+                {nameColumns.map((c) => <th key={c.key}>{c.label}</th>)}
+                <th>Product</th><th>Quantity</th><th>Revenue</th><th>Share of Area</th><th>Invoices</th><th>Customers</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.items.map((row) => (
+                <tr key={`${row.area_id ?? 'none'}-${row.product_id}`}>
+                  {nameColumns.map((c) => <td key={c.key} data-label={c.label}>{areaText(row[c.key], row)}</td>)}
+                  <td data-label="Product">{row.product_code ? `${row.product_code} - ` : ''}{row.product_name}</td>
+                  <td data-label="Quantity">{formatNumber(row.total_quantity)}{row.unit ? ` ${row.unit}` : ''}</td>
+                  <td data-label="Revenue" className="item-subtotal">{formatNumber(row.total_revenue)}</td>
+                  <td data-label="Share of Area">{percent(row.area_share_percent)}</td>
+                  <td data-label="Invoices">{row.invoice_count}</td>
+                  <td data-label="Customers">{row.buying_customers}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </ReportShell>
+    </>
+  );
+};
+
+// ─────────────────────────── Outstanding by Area ───────────────────────────
+const OutstandingByAreaReport = ({ token, onLogout, areas }) => {
+  const [level, setLevel] = useState('division');
+  const [areaFilters, setAreaFilters] = useState(emptyAreaFilters);
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  const load = async () => {
+    setLoading(true);
+    setError('');
+    try {
+      setData(await fetchOutstandingByArea(token, { level, ...areaFilterParams(areaFilters) }));
+    } catch (err) {
+      if (err.status === 401) return onLogout();
+      setError(err.message || 'Unable to load report');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => { load(); }, [token]);
+
+  const shownLevel = data?.level || level;
+  const nameColumns = areaColumns(shownLevel);
+  const t = data?.totals;
+
+  return (
+    <>
+      <div className="procurement-toolbar">
+        <div className="procurement-actions report-filter-row" style={{ alignItems: 'flex-end', flexWrap: 'wrap' }}>
+          <AreaLevelSelect value={level} onChange={setLevel} />
+          <AreaFilterFields values={areaFilters} onChange={setFilterKey(setAreaFilters)} areas={areas} />
+          <AppButton variant="primary" onClick={load}>Apply</AppButton>
+        </div>
+      </div>
+      <ReportShell loading={loading} error={error}>
+        {t ? (
+          <div className="procurement-summary" style={{ marginLeft: 0, marginBottom: '16px' }}>
+            <div className="procurement-summary-row"><span>Total Outstanding</span><strong>{formatNumber(t.total_outstanding)}</strong></div>
+            <div className="procurement-summary-row"><span>Customers with a balance</span><strong>{t.customer_count}</strong></div>
+            <div className="procurement-summary-row"><span style={{ color: 'var(--md-danger)' }}>Over 90 days</span><strong style={{ color: 'var(--md-danger)' }}>{formatNumber(t.days_over_90)}</strong></div>
+          </div>
+        ) : null}
+        <div className="table-headline">
+          <div><h2>Outstanding by {AREA_LEVEL_OPTIONS.find((o) => o.value === shownLevel)?.label} (Aging)</h2></div>
+          <ExportCsvButton
+            filename={`outstanding-by-${shownLevel}.csv`}
+            rows={data?.items || []}
+            columns={[
+              ...nameColumns.map((c) => ({ ...c, value: (row) => areaText(row[c.key], row) })),
+              { key: 'customer_count', label: 'Customers' },
+              { key: 'current_0_30', label: '0-30 Days' },
+              { key: 'days_31_60', label: '31-60 Days' },
+              { key: 'days_61_90', label: '61-90 Days' },
+              { key: 'days_over_90', label: '90+ Days' },
+              { key: 'total_outstanding', label: 'Total' },
+            ]}
+          />
+        </div>
+        {!data || data.items.length === 0 ? <div className="payment-history-empty">No outstanding balances.</div> : (
+          <table className="procurement-items-table">
+            <thead>
+              <tr>
+                {nameColumns.map((c) => <th key={c.key}>{c.label}</th>)}
+                <th>Customers</th><th>0-30</th><th>31-60</th><th>61-90</th><th>90+</th><th>Total</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.items.map((row) => (
+                <tr key={row.area_id ?? 'none'}>
+                  {nameColumns.map((c) => <td key={c.key} data-label={c.label}>{areaText(row[c.key], row)}</td>)}
+                  <td data-label="Customers">{row.customer_count}</td>
+                  <td data-label="0-30">{formatNumber(row.current_0_30)}</td>
+                  <td data-label="31-60">{formatNumber(row.days_31_60)}</td>
+                  <td data-label="61-90">{formatNumber(row.days_61_90)}</td>
+                  <td data-label="90+" style={{ color: row.days_over_90 > 0 ? 'var(--md-danger)' : undefined, fontWeight: row.days_over_90 > 0 ? 600 : undefined }}>{formatNumber(row.days_over_90)}</td>
+                  <td data-label="Total" className="item-subtotal">{formatNumber(row.total_outstanding)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </ReportShell>
+    </>
+  );
+};
+
 // ─────────────────────────── Payment Method Analysis ───────────────────────────
 const PaymentMethodAnalysisReport = ({ token, onLogout }) => {
   const [from, setFrom] = useState(firstOfMonth());
@@ -3676,6 +4033,9 @@ const TITLES = {
   'balance-sheet': { title: 'Balance Sheet', description: 'Assets, liabilities, and equity as of a date.' },
   'journal-register': { title: 'Journal Register', description: 'Every General Ledger entry posted in a date range.' },
   'sales-by-category': { title: 'Sales by Category', description: 'Revenue and margin by product category.' },
+  'sales-by-area': { title: 'Sales by Area', description: 'Market analysis: sales, customers reached and margin per Division, City or Township.' },
+  'sales-by-area-product': { title: 'Sales by Area & Product', description: 'Which products sell in which Division, City or Township.' },
+  'outstanding-by-area': { title: 'Outstanding by Area', description: 'Unpaid customer invoices (aged) per Division, City or Township.' },
   'payment-method-analysis': { title: 'Payment Method Analysis', description: 'How customers are paying, by tender type.' },
 };
 
@@ -3736,9 +4096,12 @@ const Reports = ({ token, onLogout, embedded = false, defaultTab = 'current-stoc
   };
 
   const shared = { token, onLogout, warehouses, products };
-  const isSalesReport = ['sales-summary', 'salesperson-performance', 'sales-by-category'].includes(activeTab);
+  const isSalesReport = ['sales-summary', 'salesperson-performance', 'sales-by-category', 'sales-by-area', 'sales-by-area-product'].includes(activeTab);
   const tripOptions = useRouteTripOptions(isSalesReport ? token : null);
-  const salesLookups = { customers, warehouses, tripOptions };
+  // Division / City / Township filters (migration 039).
+  const usesAreas = isSalesReport || ['outstanding', 'outstanding-by-area', 'sales-returns-report'].includes(activeTab);
+  const areas = useAreaOptions(usesAreas ? token : null);
+  const salesLookups = { customers, warehouses, tripOptions, areas };
   const titleFor = TITLES[activeTab] || { title: 'Reports', description: '' };
 
   const content = (
@@ -3754,7 +4117,7 @@ const Reports = ({ token, onLogout, embedded = false, defaultTab = 'current-stoc
       {activeTab === 'purchase-summary' && <PurchaseSummaryReport {...shared} onSelectSupplier={goToSupplierStatement} />}
       {activeTab === 'production-summary' && <ProductionSummaryReport {...shared} />}
       {activeTab === 'sales-summary' && <SalesSummaryReport {...shared} salesLookups={salesLookups} onSelectCustomer={goToCustomerStatement} />}
-      {activeTab === 'outstanding' && <OutstandingReport {...shared} onSelectCustomer={goToCustomerStatement} onSelectSupplier={goToSupplierStatement} />}
+      {activeTab === 'outstanding' && <OutstandingReport {...shared} areas={areas} onSelectCustomer={goToCustomerStatement} onSelectSupplier={goToSupplierStatement} />}
       {activeTab === 'profit-loss' && <ProfitLossReport {...shared} />}
       {activeTab === 'tax-summary' && <TaxSummaryReport {...shared} />}
       {activeTab === 'expense-report' && <IncomeExpenseReport {...shared} />}
@@ -3777,7 +4140,7 @@ const Reports = ({ token, onLogout, embedded = false, defaultTab = 'current-stoc
       {activeTab === 'salesperson-performance' && <SalespersonPerformanceReport {...shared} salesLookups={salesLookups} />}
       {activeTab === 'supplier-scorecard' && <SupplierScorecardReport {...shared} />}
       {activeTab === 'expiry-report' && <ExpiryReport {...shared} />}
-      {activeTab === 'sales-returns-report' && <SalesReturnsReport {...shared} />}
+      {activeTab === 'sales-returns-report' && <SalesReturnsReport {...shared} areas={areas} />}
       {activeTab === 'purchase-returns-report' && <PurchaseReturnsReport {...shared} />}
       {activeTab === 'chart-of-accounts' && <ChartOfAccountsReport {...shared} />}
       {activeTab === 'trial-balance' && <TrialBalanceReport {...shared} />}
@@ -3785,6 +4148,9 @@ const Reports = ({ token, onLogout, embedded = false, defaultTab = 'current-stoc
       {activeTab === 'journal-register' && <JournalRegisterReport {...shared} />}
       {activeTab === 'sales-by-category' && <SalesByCategoryReport {...shared} salesLookups={salesLookups} />}
       {activeTab === 'payment-method-analysis' && <PaymentMethodAnalysisReport {...shared} />}
+      {activeTab === 'sales-by-area' && <SalesByAreaReport {...shared} salesLookups={salesLookups} />}
+      {activeTab === 'sales-by-area-product' && <SalesByAreaProductReport {...shared} salesLookups={salesLookups} />}
+      {activeTab === 'outstanding-by-area' && <OutstandingByAreaReport {...shared} areas={areas} />}
     </>
   );
 

@@ -1,5 +1,6 @@
 const db = require('../config/db');
 const { todayUtcIsoDate, resolveDateRange, resolvePreviousRange } = require('../utils/dateUtils');
+const { customerAreaFilter } = require('../utils/customerArea');
 
 const ALLOWED_MOVEMENT_SORT = ['created_at', 'transaction_type', 'quantity_change'];
 const AGING_BUCKETS_SQL = `
@@ -143,8 +144,55 @@ const salesInvoiceFilters = (query, prefix = 'inv.') => {
   add('customer_id', query.customer_id);
   add('warehouse_id', query.warehouse_id);
   add('route_trip_id', query.route_trip_id);
-  return { sql: clauses.join(''), params };
+  const area = customerAreaFilter(query, `${prefix}customer_id`, params.length + 3);
+  return { sql: clauses.join('') + area.sql, params: [...params, ...area.params] };
 };
+
+// Group-by level for the area reports: which name/id columns to group on.
+const AREA_LEVELS = {
+  division: { id: 'd.id', cols: ['d.name AS division_name'], group: 'd.id, d.name', order: 'd.name' },
+  city: { id: 'ci.id', cols: ['d.name AS division_name', 'ci.name AS city_name'], group: 'ci.id, ci.name, d.name', order: 'd.name, ci.name' },
+  township: {
+    id: 't.id',
+    cols: ['d.name AS division_name', 'ci.name AS city_name', 't.name AS township_name'],
+    group: 't.id, t.name, ci.name, d.name',
+    order: 'd.name, ci.name, t.name',
+  },
+};
+const resolveAreaLevel = (raw) => (AREA_LEVELS[raw] ? raw : 'division');
+
+// Every area at a level (inside the ?division_id / ?city_id / ?township_id
+// filter), so areas with no customers or sales yet still show - untapped
+// markets are part of the analysis.
+const listAreas = (levelKey, query) => {
+  const level = AREA_LEVELS[levelKey];
+  const where = [];
+  const params = [];
+  const add = (column, raw) => {
+    const value = Number(raw);
+    if (!raw || !Number.isInteger(value) || value <= 0) return;
+    params.push(value);
+    where.push(`${column} = $${params.length}`);
+  };
+  add('d.id', query.division_id);
+  if (levelKey !== 'division') add('ci.id', query.city_id);
+  if (levelKey === 'township') add('t.id', query.township_id);
+  const from = {
+    division: 'divisions d',
+    city: 'cities ci JOIN divisions d ON d.id = ci.division_id',
+    township: 'townships t JOIN cities ci ON ci.id = t.city_id JOIN divisions d ON d.id = ci.division_id',
+  }[levelKey];
+  return db.query(
+    `SELECT ${level.id} AS area_id, ${level.cols.join(', ')} FROM ${from}
+     ${where.length ? `WHERE ${where.join(' AND ')}` : ''}`,
+    params
+  );
+};
+// Customers without a township yet still show, as one "Not set" row.
+const AREA_CUSTOMER_JOINS = `
+  LEFT JOIN townships t ON t.id = c.township_id
+  LEFT JOIN cities ci ON ci.id = t.city_id
+  LEFT JOIN divisions d ON d.id = ci.division_id`;
 
 class ReportController {
   // Current Stock Report - quantity AND inventory value (qty x cost price).
@@ -575,6 +623,8 @@ class ReportController {
   // lag reality, whereas this is always correct by construction.
   getOutstanding = async (req, res) => {
     try {
+      // Area filter applies to the customer side only.
+      const area = customerAreaFilter(req.query, 'c.id', 1);
       const [customers, suppliers, customerTotals, supplierTotals, supplierDeposits] = await Promise.all([
         db.query(
           `WITH unpaid AS (
@@ -588,9 +638,10 @@ class ReportController {
                   ${AGING_BUCKETS_SQL}
            FROM unpaid u
            JOIN customers c ON c.id = u.customer_id
-           WHERE u.outstanding > 0.01
+           WHERE u.outstanding > 0.01${area.sql}
            GROUP BY c.id, c.name, c.customer_type, c.credit_limit
-           ORDER BY total_outstanding DESC`
+           ORDER BY total_outstanding DESC`,
+          area.params
         ),
         db.query(
           `WITH unpaid AS (
@@ -608,7 +659,7 @@ class ReportController {
            GROUP BY s.id, s.name
            ORDER BY total_outstanding DESC`
         ),
-        db.query(`SELECT COALESCE(SUM(outstanding_balance), 0) as total FROM customers`),
+        db.query(`SELECT COALESCE(SUM(c.outstanding_balance), 0) as total FROM customers c WHERE true${area.sql}`, area.params),
         db.query(`SELECT COALESCE(SUM(outstanding_balance), 0) as total FROM suppliers`),
         // Advance payments still available to offset a future/existing
         // payable - separate from outstanding_balance (see migration
@@ -1731,6 +1782,7 @@ class ReportController {
   getSalesReturnsReport = async (req, res) => {
     try {
       const { from, to } = resolveDateRange(req.query.from, req.query.to);
+      const area = customerAreaFilter(req.query, 'sr.customer_id', 3);
       const result = await db.query(
         `SELECT sr.id, sr.return_number, sr.return_date, c.name as customer_name, w.name as warehouse_name,
                 inv.invoice_number, sr.reason, sr.total_amount
@@ -1738,9 +1790,9 @@ class ReportController {
          JOIN customers c ON sr.customer_id = c.id
          JOIN warehouses w ON sr.warehouse_id = w.id
          LEFT JOIN sales_invoices inv ON sr.invoice_id = inv.id
-         WHERE sr.return_date BETWEEN $1 AND $2
+         WHERE sr.return_date BETWEEN $1 AND $2${area.sql}
          ORDER BY sr.return_date DESC`,
-        [from, to]
+        [from, to, ...area.params]
       );
       const items = result.rows.map((row) => ({ ...row, total_amount: toNumber(row.total_amount) }));
 
@@ -1954,6 +2006,245 @@ class ReportController {
 
   // Sales by Category - the same margin convention as getSalesSummary's
   // by_product, just grouped one level up.
+  // Sales by Area (migration 039) - market analysis per Division, City or
+  // Township (?level=). For each area: invoices, buying customers vs all
+  // customers in that area (reach), quantity, net sales, returns, cost and
+  // margin, and its share of total sales. Uses the customer's CURRENT area.
+  // Customers without a township are one "Not set" row (area_id null).
+  getSalesByArea = async (req, res) => {
+    try {
+      const { from, to } = resolveDateRange(req.query.from, req.query.to);
+      const levelKey = resolveAreaLevel(req.query.level);
+      const level = AREA_LEVELS[levelKey];
+      const F = salesInvoiceFilters(req.query);
+      const returnsArea = customerAreaFilter(req.query, 'sr.customer_id', 3);
+      const customersArea = customerAreaFilter(req.query, 'c.id', 1);
+
+      const [allAreas, sales, items, returns, customers] = await Promise.all([
+        listAreas(levelKey, req.query),
+        db.query(
+          `SELECT ${level.id} AS area_id, ${level.cols.join(', ')},
+                  COUNT(inv.id) AS invoice_count, COUNT(DISTINCT inv.customer_id) AS buying_customers,
+                  COALESCE(SUM(inv.total_amount - inv.discount_amount), 0) AS net_sales
+           FROM sales_invoices inv
+           JOIN customers c ON c.id = inv.customer_id ${AREA_CUSTOMER_JOINS}
+           WHERE inv.invoice_date BETWEEN $1 AND $2${F.sql}
+           GROUP BY ${level.group}`,
+          [from, to, ...F.params]
+        ),
+        // Line-level figures separately - joining items into the invoice
+        // aggregation above would multiply the invoice totals.
+        db.query(
+          `SELECT ${level.id} AS area_id, SUM(si.quantity) AS total_quantity, SUM(si.quantity * p.cost_price) AS total_cost
+           FROM sales_items si
+           JOIN sales_invoices inv ON inv.id = si.invoice_id
+           JOIN products p ON p.id = si.product_id
+           JOIN customers c ON c.id = inv.customer_id ${AREA_CUSTOMER_JOINS}
+           WHERE inv.invoice_date BETWEEN $1 AND $2${F.sql}
+           GROUP BY ${level.id}`,
+          [from, to, ...F.params]
+        ),
+        db.query(
+          `SELECT ${level.id} AS area_id, COALESCE(SUM(sr.total_amount), 0) AS returns_amount
+           FROM sales_returns sr
+           JOIN customers c ON c.id = sr.customer_id ${AREA_CUSTOMER_JOINS}
+           WHERE sr.return_date BETWEEN $1 AND $2${returnsArea.sql}
+           GROUP BY ${level.id}`,
+          [from, to, ...returnsArea.params]
+        ),
+        db.query(
+          `SELECT ${level.id} AS area_id, ${level.cols.join(', ')}, COUNT(c.id) AS total_customers
+           FROM customers c ${AREA_CUSTOMER_JOINS}
+           WHERE true${customersArea.sql}
+           GROUP BY ${level.group}`,
+          customersArea.params
+        ),
+      ]);
+
+      const key = (id) => (id === null || id === undefined ? 'none' : String(id));
+      const rows = new Map();
+      const rowFor = (source) => {
+        const k = key(source.area_id);
+        if (!rows.has(k)) {
+          rows.set(k, {
+            area_id: source.area_id ?? null,
+            division_name: source.division_name ?? null,
+            city_name: source.city_name ?? null,
+            township_name: source.township_name ?? null,
+            invoice_count: 0, buying_customers: 0, total_customers: 0,
+            total_quantity: 0, net_sales: 0, returns_amount: 0, total_cost: 0,
+          });
+        }
+        return rows.get(k);
+      };
+      // A narrower filter than the level (e.g. one city at division level)
+      // would list the whole division with only part of its figures - so only
+      // list empty areas when no finer filter is set.
+      const finerFilter = (levelKey === 'division' && (req.query.city_id || req.query.township_id))
+        || (levelKey === 'city' && req.query.township_id)
+        || req.query.customer_id || req.query.warehouse_id || req.query.route_trip_id;
+      if (!finerFilter) allAreas.rows.forEach((r) => rowFor(r));
+      customers.rows.forEach((r) => { rowFor(r).total_customers = toInt(r.total_customers); });
+      sales.rows.forEach((r) => {
+        const row = rowFor(r);
+        row.invoice_count = toInt(r.invoice_count);
+        row.buying_customers = toInt(r.buying_customers);
+        row.net_sales = toNumber(r.net_sales);
+      });
+      items.rows.forEach((r) => {
+        const row = rows.get(key(r.area_id));
+        if (!row) return;
+        row.total_quantity = toNumber(r.total_quantity);
+        row.total_cost = toNumber(r.total_cost);
+      });
+      returns.rows.forEach((r) => {
+        const row = rows.get(key(r.area_id));
+        if (row) row.returns_amount = toNumber(r.returns_amount);
+      });
+
+      const totalNet = [...rows.values()].reduce((sum, row) => sum + row.net_sales, 0);
+      const list = [...rows.values()].map((row) => {
+        const margin = row.net_sales - row.total_cost;
+        return {
+          ...row,
+          sales_after_returns: row.net_sales - row.returns_amount,
+          margin,
+          margin_percent: row.net_sales > 0 ? (margin / row.net_sales) * 100 : 0,
+          share_percent: totalNet > 0 ? (row.net_sales / totalNet) * 100 : 0,
+          reach_percent: row.total_customers > 0 ? (row.buying_customers / row.total_customers) * 100 : 0,
+          average_invoice: row.invoice_count > 0 ? row.net_sales / row.invoice_count : 0,
+        };
+      }).sort((a, b) => b.net_sales - a.net_sales || b.total_customers - a.total_customers);
+
+      const sum = (field) => list.reduce((total, row) => total + row[field], 0);
+      res.json({
+        from,
+        to,
+        level: levelKey,
+        items: list,
+        totals: {
+          invoice_count: sum('invoice_count'),
+          buying_customers: sum('buying_customers'),
+          total_customers: sum('total_customers'),
+          total_quantity: sum('total_quantity'),
+          net_sales: totalNet,
+          returns_amount: sum('returns_amount'),
+          sales_after_returns: sum('sales_after_returns'),
+          total_cost: sum('total_cost'),
+          margin: sum('margin'),
+        },
+      });
+    } catch (error) { res.status(500).json({ error: error.message }); }
+  };
+
+  // Sales by Area & Product - which products sell where. One row per area x
+  // product: quantity, revenue, invoices and buying customers. Optional
+  // ?product_id / ?category_id on top of the usual sales filters.
+  getSalesByAreaProduct = async (req, res) => {
+    try {
+      const { from, to } = resolveDateRange(req.query.from, req.query.to);
+      const levelKey = resolveAreaLevel(req.query.level);
+      const level = AREA_LEVELS[levelKey];
+      const F = salesInvoiceFilters(req.query);
+      const params = [from, to, ...F.params];
+      let extra = '';
+      const productId = Number(req.query.product_id);
+      if (Number.isInteger(productId) && productId > 0) { params.push(productId); extra += ` AND p.id = $${params.length}`; }
+      const categoryId = Number(req.query.category_id);
+      if (Number.isInteger(categoryId) && categoryId > 0) { params.push(categoryId); extra += ` AND p.category_id = $${params.length}`; }
+
+      const result = await db.query(
+        `SELECT ${level.id} AS area_id, ${level.cols.join(', ')},
+                p.id AS product_id, p.product_code, p.name AS product_name, p.unit,
+                SUM(si.quantity) AS total_quantity, SUM(si.subtotal) AS total_revenue,
+                COUNT(DISTINCT inv.id) AS invoice_count, COUNT(DISTINCT inv.customer_id) AS buying_customers
+         FROM sales_items si
+         JOIN sales_invoices inv ON inv.id = si.invoice_id
+         JOIN products p ON p.id = si.product_id
+         JOIN customers c ON c.id = inv.customer_id ${AREA_CUSTOMER_JOINS}
+         WHERE inv.invoice_date BETWEEN $1 AND $2${F.sql}${extra}
+         GROUP BY ${level.group}, p.id, p.product_code, p.name, p.unit
+         ORDER BY ${level.order}, total_revenue DESC`,
+        params
+      );
+
+      const items = result.rows.map((row) => ({
+        ...row,
+        total_quantity: toNumber(row.total_quantity),
+        total_revenue: toNumber(row.total_revenue),
+        invoice_count: toInt(row.invoice_count),
+        buying_customers: toInt(row.buying_customers),
+      }));
+      // Each product's share of its area's revenue.
+      const areaTotals = new Map();
+      items.forEach((row) => areaTotals.set(row.area_id, (areaTotals.get(row.area_id) || 0) + row.total_revenue));
+      items.forEach((row) => {
+        const areaTotal = areaTotals.get(row.area_id) || 0;
+        row.area_share_percent = areaTotal > 0 ? (row.total_revenue / areaTotal) * 100 : 0;
+      });
+
+      res.json({
+        from,
+        to,
+        level: levelKey,
+        items,
+        total_quantity: items.reduce((sum, row) => sum + row.total_quantity, 0),
+        total_revenue: items.reduce((sum, row) => sum + row.total_revenue, 0),
+      });
+    } catch (error) { res.status(500).json({ error: error.message }); }
+  };
+
+  // Outstanding by Area - unpaid customer invoices aged 0-30 / 31-60 / 61-90 /
+  // 90+ days, totalled per Division, City or Township (same aging rules as
+  // the Outstanding report).
+  getOutstandingByArea = async (req, res) => {
+    try {
+      const levelKey = resolveAreaLevel(req.query.level);
+      const level = AREA_LEVELS[levelKey];
+      const area = customerAreaFilter(req.query, 'c.id', 1);
+      const result = await db.query(
+        `WITH unpaid AS (
+           SELECT inv.customer_id,
+                  inv.net_amount - COALESCE((SELECT SUM(amount) FROM payments WHERE transaction_type = 'sale' AND transaction_id = inv.id), 0) AS outstanding,
+                  (CURRENT_DATE - inv.invoice_date) AS age_days
+           FROM sales_invoices inv
+           WHERE inv.payment_status != 'paid'
+         )
+         SELECT ${level.id} AS area_id, ${level.cols.join(', ')},
+                COUNT(DISTINCT c.id) AS customer_count,
+                ${AGING_BUCKETS_SQL}
+         FROM unpaid u
+         JOIN customers c ON c.id = u.customer_id ${AREA_CUSTOMER_JOINS}
+         WHERE u.outstanding > 0.01${area.sql}
+         GROUP BY ${level.group}
+         ORDER BY total_outstanding DESC`,
+        area.params
+      );
+      const items = result.rows.map((row) => ({
+        ...row,
+        customer_count: toInt(row.customer_count),
+        current_0_30: toNumber(row.current_0_30),
+        days_31_60: toNumber(row.days_31_60),
+        days_61_90: toNumber(row.days_61_90),
+        days_over_90: toNumber(row.days_over_90),
+        total_outstanding: toNumber(row.total_outstanding),
+      }));
+      const sum = (field) => items.reduce((total, row) => total + row[field], 0);
+      res.json({
+        level: levelKey,
+        items,
+        totals: {
+          customer_count: sum('customer_count'),
+          current_0_30: sum('current_0_30'),
+          days_31_60: sum('days_31_60'),
+          days_61_90: sum('days_61_90'),
+          days_over_90: sum('days_over_90'),
+          total_outstanding: sum('total_outstanding'),
+        },
+      });
+    } catch (error) { res.status(500).json({ error: error.message }); }
+  };
+
   getSalesByCategory = async (req, res) => {
     try {
       const { from, to } = resolveDateRange(req.query.from, req.query.to);

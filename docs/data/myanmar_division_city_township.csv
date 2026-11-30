@@ -1,0 +1,331 @@
+﻿division,city,township,division_en,city_en,township_en,township_pcode
+ကချင်ပြည်နယ်,မြစ်ကြီးနား,မြစ်ကြီးနား,Kachin,Myitkyina,Myitkyina,MMR001001
+ကချင်ပြည်နယ်,မြစ်ကြီးနား,ဝိုင်းမော်,Kachin,Myitkyina,Waingmaw,MMR001002
+ကချင်ပြည်နယ်,မြစ်ကြီးနား,အင်ဂျန်းယန်,Kachin,Myitkyina,Injangyang,MMR001003
+ကချင်ပြည်နယ်,မြစ်ကြီးနား,တနိုင်း,Kachin,Myitkyina,Tanai,MMR001004
+ကချင်ပြည်နယ်,မြစ်ကြီးနား,ချီဖွေ,Kachin,Myitkyina,Chipwi,MMR001005
+ကချင်ပြည်နယ်,မြစ်ကြီးနား,ဆော့လော်,Kachin,Myitkyina,Tsawlaw,MMR001006
+ကချင်ပြည်နယ်,မိုးညှင်း,မိုးညှင်း,Kachin,Mohnyin,Mohnyin,MMR001007
+ကချင်ပြည်နယ်,မိုးညှင်း,မိုးကောင်း,Kachin,Mohnyin,Mogaung,MMR001008
+ကချင်ပြည်နယ်,မိုးညှင်း,ဖားကန့်,Kachin,Mohnyin,Hpakant,MMR001009
+ကချင်ပြည်နယ်,ဗန်းမော်,ဗန်းမော်,Kachin,Bhamo,Bhamo,MMR001010
+ကချင်ပြည်နယ်,ဗန်းမော်,ရွှေကူ,Kachin,Bhamo,Shwegu,MMR001011
+ကချင်ပြည်နယ်,ဗန်းမော်,မိုးမောက်,Kachin,Bhamo,Momauk,MMR001012
+ကချင်ပြည်နယ်,ဗန်းမော်,မံစီ,Kachin,Bhamo,Mansi,MMR001013
+ကချင်ပြည်နယ်,ပူတာအို,ပူတာအို,Kachin,Puta-O,Puta-O,MMR001014
+ကချင်ပြည်နယ်,ပူတာအို,ဆွမ်ပရာဘွမ်,Kachin,Puta-O,Sumprabum,MMR001015
+ကချင်ပြည်နယ်,ပူတာအို,မချမ်းဘော,Kachin,Puta-O,Machanbaw,MMR001016
+ကချင်ပြည်နယ်,ပူတာအို,နောင်မွန်း,Kachin,Puta-O,Nawngmun,MMR001017
+ကချင်ပြည်နယ်,ပူတာအို,ခေါင်လန်ဖူး,Kachin,Puta-O,Khaunglanhpu,MMR001018
+ကယားပြည်နယ်,လွိုင်ကော်,လွိုင်ကော်,Kayah,Loikaw,Loikaw,MMR002001
+ကယားပြည်နယ်,လွိုင်ကော်,ဒီးမော့ဆို,Kayah,Loikaw,Demoso,MMR002002
+ကယားပြည်နယ်,လွိုင်ကော်,ဖရူဆို,Kayah,Loikaw,Hpruso,MMR002003
+ကယားပြည်နယ်,လွိုင်ကော်,ရှားတော,Kayah,Loikaw,Shadaw,MMR002004
+ကယားပြည်နယ်,ဘောလခဲ,ဘောလခဲ,Kayah,Bawlake,Bawlake,MMR002005
+ကယားပြည်နယ်,ဘောလခဲ,ဖားဆောင်း,Kayah,Bawlake,Hpasawng,MMR002006
+ကယားပြည်နယ်,ဘောလခဲ,မယ်စဲ,Kayah,Bawlake,Mese,MMR002007
+ကရင်ပြည်နယ်,ဘားအံ,ဘားအံ,Kayin,Hpa-An,Hpa-An,MMR003001
+ကရင်ပြည်နယ်,ဘားအံ,လှိုင်းဘွဲ့,Kayin,Hpa-An,Hlaingbwe,MMR003002
+ကရင်ပြည်နယ်,ဖာပွန်,ဖာပွန်,Kayin,Hpapun,Hpapun,MMR003003
+ကရင်ပြည်နယ်,ဘားအံ,သံတောင်ကြီး,Kayin,Hpa-An,Thandaunggyi,MMR003004
+ကရင်ပြည်နယ်,မြဝတီ,မြဝတီ,Kayin,Myawaddy,Myawaddy,MMR003005
+ကရင်ပြည်နယ်,ကော့ကရိတ်,ကော့ကရိတ်,Kayin,Kawkareik,Kawkareik,MMR003006
+ကရင်ပြည်နယ်,ကော့ကရိတ်,ကြာအင်းဆိပ်ကြီး,Kayin,Kawkareik,Kyainseikgyi,MMR003007
+ချင်းပြည်နယ်,ဖလမ်း,ဖလမ်း,Chin,Falam,Falam,MMR004001
+ချင်းပြည်နယ်,ဟားခါး,ဟားခါး,Chin,Hakha,Hakha,MMR004002
+ချင်းပြည်နယ်,ဟားခါး,ထန်တလန်,Chin,Hakha,Thantlang,MMR004003
+ချင်းပြည်နယ်,ဖလမ်း,တီးတိန်,Chin,Falam,Tedim,MMR004004
+ချင်းပြည်နယ်,ဖလမ်း,တွန်းဇန်,Chin,Falam,Tonzang,MMR004005
+ချင်းပြည်နယ်,မင်းတပ်,မင်းတပ်,Chin,Mindat,Mindat,MMR004006
+ချင်းပြည်နယ်,မတူပီ,မတူပီ,Chin,Matupi,Matupi,MMR004007
+ချင်းပြည်နယ်,မင်းတပ်,ကန်ပက်လက်,Chin,Mindat,Kanpetlet,MMR004008
+ချင်းပြည်နယ်,မတူပီ,ပလက်ဝ,Chin,Matupi,Paletwa,MMR004009
+စစ်ကိုင်းတိုင်းဒေသကြီး,စစ်ကိုင်း,စစ်ကိုင်း,Sagaing,Sagaing,Sagaing,MMR005001
+စစ်ကိုင်းတိုင်းဒေသကြီး,စစ်ကိုင်း,မြင်းမူ,Sagaing,Sagaing,Myinmu,MMR005002
+စစ်ကိုင်းတိုင်းဒေသကြီး,စစ်ကိုင်း,မြောင်,Sagaing,Sagaing,Myaung,MMR005003
+စစ်ကိုင်းတိုင်းဒေသကြီး,ရွှေဘို,ရွှေဘို,Sagaing,Shwebo,Shwebo,MMR005004
+စစ်ကိုင်းတိုင်းဒေသကြီး,ရွှေဘို,ခင်ဦး,Sagaing,Shwebo,Khin-U,MMR005005
+စစ်ကိုင်းတိုင်းဒေသကြီး,ရွှေဘို,ဝက်လက်,Sagaing,Shwebo,Wetlet,MMR005006
+စစ်ကိုင်းတိုင်းဒေသကြီး,ကန့်ဘလူ,ကန့်ဘလူ,Sagaing,Kanbalu,Kanbalu,MMR005007
+စစ်ကိုင်းတိုင်းဒေသကြီး,ကန့်ဘလူ,ကျွန်းလှ,Sagaing,Kanbalu,Kyunhla,MMR005008
+စစ်ကိုင်းတိုင်းဒေသကြီး,ရွှေဘို,ရေဦး,Sagaing,Shwebo,Ye-U,MMR005009
+စစ်ကိုင်းတိုင်းဒေသကြီး,ရွှေဘို,ဒီပဲယင်း,Sagaing,Shwebo,Tabayin,MMR005010
+စစ်ကိုင်းတိုင်းဒေသကြီး,ရွှေဘို,တန့်ဆည်,Sagaing,Shwebo,Taze,MMR005011
+စစ်ကိုင်းတိုင်းဒေသကြီး,မုံရွာ,မုံရွာ,Sagaing,Monywa,Monywa,MMR005012
+စစ်ကိုင်းတိုင်းဒေသကြီး,မုံရွာ,ဘုတလင်,Sagaing,Monywa,Budalin,MMR005013
+စစ်ကိုင်းတိုင်းဒေသကြီး,မုံရွာ,အရာတော်,Sagaing,Monywa,Ayadaw,MMR005014
+စစ်ကိုင်းတိုင်းဒေသကြီး,မုံရွာ,ချောင်းဦး,Sagaing,Monywa,Chaung-U,MMR005015
+စစ်ကိုင်းတိုင်းဒေသကြီး,ယင်းမာပင်,ယင်းမာပင်,Sagaing,Yinmarbin,Yinmarbin,MMR005016
+စစ်ကိုင်းတိုင်းဒေသကြီး,ယင်းမာပင်,ကနီ,Sagaing,Yinmarbin,Kani,MMR005017
+စစ်ကိုင်းတိုင်းဒေသကြီး,ယင်းမာပင်,ဆားလင်းကြီး,Sagaing,Yinmarbin,Salingyi,MMR005018
+စစ်ကိုင်းတိုင်းဒေသကြီး,ယင်းမာပင်,ပုလဲ,Sagaing,Yinmarbin,Pale,MMR005019
+စစ်ကိုင်းတိုင်းဒေသကြီး,ကသာ,ကသာ,Sagaing,Katha,Katha,MMR005020
+စစ်ကိုင်းတိုင်းဒေသကြီး,ကသာ,အင်းတော်,Sagaing,Katha,Indaw,MMR005021
+စစ်ကိုင်းတိုင်းဒေသကြီး,ကသာ,ထီးချိုင့်,Sagaing,Katha,Tigyaing,MMR005022
+စစ်ကိုင်းတိုင်းဒေသကြီး,ကသာ,ဗန်းမောက်,Sagaing,Katha,Banmauk,MMR005023
+စစ်ကိုင်းတိုင်းဒေသကြီး,ကောလင်း,ကောလင်း,Sagaing,Kawlin,Kawlin,MMR005024
+စစ်ကိုင်းတိုင်းဒေသကြီး,ကောလင်း,ဝန်းသို,Sagaing,Kawlin,Wuntho,MMR005025
+စစ်ကိုင်းတိုင်းဒေသကြီး,ကောလင်း,ပင်လည်ဘူး,Sagaing,Kawlin,Pinlebu,MMR005026
+စစ်ကိုင်းတိုင်းဒေသကြီး,ကလေး,ကလေး,Sagaing,Kale,Kale,MMR005027
+စစ်ကိုင်းတိုင်းဒေသကြီး,ကလေး,ကလေးဝ,Sagaing,Kale,Kalewa,MMR005028
+စစ်ကိုင်းတိုင်းဒေသကြီး,ကလေး,မင်းကင်း,Sagaing,Kale,Mingin,MMR005029
+စစ်ကိုင်းတိုင်းဒေသကြီး,တမူး,တမူး,Sagaing,Tamu,Tamu,MMR005030
+စစ်ကိုင်းတိုင်းဒေသကြီး,မော်လိုက်,မော်လိုက်,Sagaing,Mawlaik,Mawlaik,MMR005031
+စစ်ကိုင်းတိုင်းဒေသကြီး,မော်လိုက်,ဖောင်းပြင်,Sagaing,Mawlaik,Paungbyin,MMR005032
+စစ်ကိုင်းတိုင်းဒေသကြီး,ခန္တီး,ခန္တီး,Sagaing,Hkamti,Hkamti,MMR005033
+စစ်ကိုင်းတိုင်းဒေသကြီး,ခန္တီး,ဟုမ္မလင်း,Sagaing,Hkamti,Homalin,MMR005034
+စစ်ကိုင်းတိုင်းဒေသကြီး,နာဂကိုယ်ပိုင်အုပ်ချုပ်ခွင့်ရဒေသ,လေရှီး,Sagaing,Naga Self-Administered Zone,Layshi,MMR005035
+စစ်ကိုင်းတိုင်းဒေသကြီး,နာဂကိုယ်ပိုင်အုပ်ချုပ်ခွင့်ရဒေသ,လဟယ်,Sagaing,Naga Self-Administered Zone,Lahe,MMR005036
+စစ်ကိုင်းတိုင်းဒေသကြီး,နာဂကိုယ်ပိုင်အုပ်ချုပ်ခွင့်ရဒေသ,နန်းယွန်း,Sagaing,Naga Self-Administered Zone,Nanyun,MMR005037
+တနင်္သာရီတိုင်းဒေသကြီး,ထားဝယ်,ထားဝယ်,Tanintharyi,Dawei,Dawei,MMR006001
+တနင်္သာရီတိုင်းဒေသကြီး,ထားဝယ်,လောင်းလုံး,Tanintharyi,Dawei,Launglon,MMR006002
+တနင်္သာရီတိုင်းဒေသကြီး,ထားဝယ်,သရက်ချောင်း,Tanintharyi,Dawei,Thayetchaung,MMR006003
+တနင်္သာရီတိုင်းဒေသကြီး,ထားဝယ်,ရေဖြူ,Tanintharyi,Dawei,Yebyu,MMR006004
+တနင်္သာရီတိုင်းဒေသကြီး,မြိတ်,မြိတ်,Tanintharyi,Myeik,Myeik,MMR006005
+တနင်္သာရီတိုင်းဒေသကြီး,မြိတ်,ကျွန်းစု,Tanintharyi,Myeik,Kyunsu,MMR006006
+တနင်္သာရီတိုင်းဒေသကြီး,မြိတ်,ပုလော,Tanintharyi,Myeik,Palaw,MMR006007
+တနင်္သာရီတိုင်းဒေသကြီး,မြိတ်,တနင်္သာရီ,Tanintharyi,Myeik,Tanintharyi,MMR006008
+တနင်္သာရီတိုင်းဒေသကြီး,ကော့သောင်း,ကော့သောင်း,Tanintharyi,Kawthoung,Kawthoung,MMR006009
+တနင်္သာရီတိုင်းဒေသကြီး,ကော့သောင်း,ဘုတ်ပြင်း,Tanintharyi,Kawthoung,Bokpyin,MMR006010
+ပဲခူးတိုင်းဒေသကြီး (အရှေ့),ပဲခူး,ပဲခူး,Bago (East),Bago,Bago,MMR007001
+ပဲခူးတိုင်းဒေသကြီး (အရှေ့),ပဲခူး,သနပ်ပင်,Bago (East),Bago,Thanatpin,MMR007002
+ပဲခူးတိုင်းဒေသကြီး (အရှေ့),ပဲခူး,ကဝ,Bago (East),Bago,Kawa,MMR007003
+ပဲခူးတိုင်းဒေသကြီး (အရှေ့),ပဲခူး,ဝေါ,Bago (East),Bago,Waw,MMR007004
+ပဲခူးတိုင်းဒေသကြီး (အရှေ့),ပဲခူး,ညောင်လေးပင်,Bago (East),Bago,Nyaunglebin,MMR007005
+ပဲခူးတိုင်းဒေသကြီး (အရှေ့),ပဲခူး,ကျောက်တံခါး,Bago (East),Bago,Kyauktaga,MMR007006
+ပဲခူးတိုင်းဒေသကြီး (အရှေ့),ပဲခူး,ဒိုက်ဦး,Bago (East),Bago,Daik-U,MMR007007
+ပဲခူးတိုင်းဒေသကြီး (အရှေ့),ပဲခူး,ရွှေကျင်,Bago (East),Bago,Shwegyin,MMR007008
+ပဲခူးတိုင်းဒေသကြီး (အရှေ့),တောင်ငူ,တောင်ငူ,Bago (East),Taungoo,Taungoo,MMR007009
+ပဲခူးတိုင်းဒေသကြီး (အရှေ့),တောင်ငူ,ရေတာရှည်,Bago (East),Taungoo,Yedashe,MMR007010
+ပဲခူးတိုင်းဒေသကြီး (အရှေ့),တောင်ငူ,ကျောက်ကြီး,Bago (East),Taungoo,Kyaukkyi,MMR007011
+ပဲခူးတိုင်းဒေသကြီး (အရှေ့),တောင်ငူ,ဖြူး,Bago (East),Taungoo,Phyu,MMR007012
+ပဲခူးတိုင်းဒေသကြီး (အရှေ့),တောင်ငူ,အုတ်တွင်း,Bago (East),Taungoo,Oktwin,MMR007013
+ပဲခူးတိုင်းဒေသကြီး (အရှေ့),တောင်ငူ,ထန်းတပင်,Bago (East),Taungoo,Htantabin,MMR007014
+ပဲခူးတိုင်းဒေသကြီး (အနောက်),ပြည်,ပြည်,Bago (West),Pyay,Pyay,MMR008001
+ပဲခူးတိုင်းဒေသကြီး (အနောက်),ပြည်,ပေါက်ခေါင်း,Bago (West),Pyay,Paukkhaung,MMR008002
+ပဲခူးတိုင်းဒေသကြီး (အနောက်),ပြည်,ပန်းတောင်း,Bago (West),Pyay,Padaung,MMR008003
+ပဲခူးတိုင်းဒေသကြီး (အနောက်),ပြည်,ပေါင်းတည်,Bago (West),Pyay,Paungde,MMR008004
+ပဲခူးတိုင်းဒေသကြီး (အနောက်),ပြည်,သဲကုန်း,Bago (West),Pyay,Thegon,MMR008005
+ပဲခူးတိုင်းဒေသကြီး (အနောက်),ပြည်,ရွှေတောင်,Bago (West),Pyay,Shwedaung,MMR008006
+ပဲခူးတိုင်းဒေသကြီး (အနောက်),သာယာဝတီ,သာယာဝတီ,Bago (West),Thayarwady,Thayarwady,MMR008007
+ပဲခူးတိုင်းဒေသကြီး (အနောက်),သာယာဝတီ,လက်ပံတန်း,Bago (West),Thayarwady,Letpadan,MMR008008
+ပဲခူးတိုင်းဒေသကြီး (အနောက်),သာယာဝတီ,မင်းလှ,Bago (West),Thayarwady,Minhla,MMR008009
+ပဲခူးတိုင်းဒေသကြီး (အနောက်),သာယာဝတီ,အုတ်ဖို,Bago (West),Thayarwady,Okpho,MMR008010
+ပဲခူးတိုင်းဒေသကြီး (အနောက်),သာယာဝတီ,ဇီးကုန်း,Bago (West),Thayarwady,Zigon,MMR008011
+ပဲခူးတိုင်းဒေသကြီး (အနောက်),သာယာဝတီ,နတ်တလင်း,Bago (West),Thayarwady,Nattalin,MMR008012
+ပဲခူးတိုင်းဒေသကြီး (အနောက်),သာယာဝတီ,မိုးညို,Bago (West),Thayarwady,Monyo,MMR008013
+ပဲခူးတိုင်းဒေသကြီး (အနောက်),သာယာဝတီ,ကြို့ပင်ကောက်,Bago (West),Thayarwady,Gyobingauk,MMR008014
+မကွေးတိုင်းဒေသကြီး,မကွေး,မကွေး,Magway,Magway,Magway,MMR009001
+မကွေးတိုင်းဒေသကြီး,မကွေး,ရေနံချောင်း,Magway,Magway,Yenangyaung,MMR009002
+မကွေးတိုင်းဒေသကြီး,မကွေး,ချောက်,Magway,Magway,Chauk,MMR009003
+မကွေးတိုင်းဒေသကြီး,မကွေး,တောင်တွင်းကြီး,Magway,Magway,Taungdwingyi,MMR009004
+မကွေးတိုင်းဒေသကြီး,မကွေး,မြို့သစ်,Magway,Magway,Myothit,MMR009005
+မကွေးတိုင်းဒေသကြီး,မကွေး,နတ်မောက်,Magway,Magway,Natmauk,MMR009006
+မကွေးတိုင်းဒေသကြီး,မင်းဘူး,မင်းဘူး,Magway,Minbu,Minbu,MMR009007
+မကွေးတိုင်းဒေသကြီး,မင်းဘူး,ပွင့်ဖြူ,Magway,Minbu,Pwintbyu,MMR009008
+မကွေးတိုင်းဒေသကြီး,မင်းဘူး,ငဖဲ,Magway,Minbu,Ngape,MMR009009
+မကွေးတိုင်းဒေသကြီး,မင်းဘူး,စလင်း,Magway,Minbu,Salin,MMR009010
+မကွေးတိုင်းဒေသကြီး,မင်းဘူး,စေတုတ္ထရာ,Magway,Minbu,Sidoktaya,MMR009011
+မကွေးတိုင်းဒေသကြီး,သရက်,သရက်,Magway,Thayet,Thayet,MMR009012
+မကွေးတိုင်းဒေသကြီး,သရက်,မင်းလှ,Magway,Thayet,Minhla,MMR009013
+မကွေးတိုင်းဒေသကြီး,သရက်,မင်းတုန်း,Magway,Thayet,Mindon,MMR009014
+မကွေးတိုင်းဒေသကြီး,သရက်,ကံမ,Magway,Thayet,Kamma,MMR009015
+မကွေးတိုင်းဒေသကြီး,သရက်,အောင်လံ,Magway,Thayet,Aunglan,MMR009016
+မကွေးတိုင်းဒေသကြီး,သရက်,ဆင်ပေါင်ဝဲ,Magway,Thayet,Sinbaungwe,MMR009017
+မကွေးတိုင်းဒေသကြီး,ပခုက္ကူ,ပခုက္ကူ,Magway,Pakokku,Pakokku,MMR009018
+မကွေးတိုင်းဒေသကြီး,ပခုက္ကူ,ရေစကြို,Magway,Pakokku,Yesagyo,MMR009019
+မကွေးတိုင်းဒေသကြီး,ပခုက္ကူ,မြိုင်,Magway,Pakokku,Myaing,MMR009020
+မကွေးတိုင်းဒေသကြီး,ပခုက္ကူ,ပေါက်,Magway,Pakokku,Pauk,MMR009021
+မကွေးတိုင်းဒေသကြီး,ပခုက္ကူ,ဆိပ်ဖြူ,Magway,Pakokku,Seikphyu,MMR009022
+မကွေးတိုင်းဒေသကြီး,ဂန့်ဂေါ,ဂန့်ဂေါ,Magway,Gangaw,Gangaw,MMR009023
+မကွေးတိုင်းဒေသကြီး,ဂန့်ဂေါ,ထီးလင်း,Magway,Gangaw,Tilin,MMR009024
+မကွေးတိုင်းဒေသကြီး,ဂန့်ဂေါ,ဆော,Magway,Gangaw,Saw,MMR009025
+မန္တလေးတိုင်းဒေသကြီး,မန္တလေး,အောင်မြေသာစံ,Mandalay,Mandalay,Aungmyaythazan,MMR010001
+မန္တလေးတိုင်းဒေသကြီး,မန္တလေး,ချမ်းအေးသာစံ,Mandalay,Mandalay,Chanayethazan,MMR010002
+မန္တလေးတိုင်းဒေသကြီး,မန္တလေး,မဟာအောင်မြေ,Mandalay,Mandalay,Mahaaungmyay,MMR010003
+မန္တလေးတိုင်းဒေသကြီး,မန္တလေး,ချမ်းမြသာစည်,Mandalay,Mandalay,Chanmyathazi,MMR010004
+မန္တလေးတိုင်းဒေသကြီး,မန္တလေး,ပြည်ကြီးတံခွန်,Mandalay,Mandalay,Pyigyitagon,MMR010005
+မန္တလေးတိုင်းဒေသကြီး,မန္တလေး,အမရပူရ,Mandalay,Mandalay,Amarapura,MMR010006
+မန္တလေးတိုင်းဒေသကြီး,မန္တလေး,ပုသိမ်ကြီး,Mandalay,Mandalay,Patheingyi,MMR010007
+မန္တလေးတိုင်းဒေသကြီး,ပြင်ဦးလွင်,ပြင်ဦးလွင်,Mandalay,Pyinoolwin,Pyinoolwin,MMR010008
+မန္တလေးတိုင်းဒေသကြီး,ပြင်ဦးလွင်,မတ္တရာ,Mandalay,Pyinoolwin,Madaya,MMR010009
+မန္တလေးတိုင်းဒေသကြီး,ပြင်ဦးလွင်,စဉ့်ကူး,Mandalay,Pyinoolwin,Singu,MMR010010
+မန္တလေးတိုင်းဒေသကြီး,ပြင်ဦးလွင်,မိုးကုတ်,Mandalay,Pyinoolwin,Mogoke,MMR010011
+မန္တလေးတိုင်းဒေသကြီး,ပြင်ဦးလွင်,သပိတ်ကျင်း,Mandalay,Pyinoolwin,Thabeikkyin,MMR010012
+မန္တလေးတိုင်းဒေသကြီး,ကျောက်ဆည်,ကျောက်ဆည်,Mandalay,Kyaukse,Kyaukse,MMR010013
+မန္တလေးတိုင်းဒေသကြီး,ကျောက်ဆည်,စဉ့်ကိုင်,Mandalay,Kyaukse,Sintgaing,MMR010014
+မန္တလေးတိုင်းဒေသကြီး,ကျောက်ဆည်,မြစ်သား,Mandalay,Kyaukse,Myittha,MMR010015
+မန္တလေးတိုင်းဒေသကြီး,ကျောက်ဆည်,တံတားဦး,Mandalay,Kyaukse,Tada-U,MMR010016
+မန္တလေးတိုင်းဒေသကြီး,မြင်းခြံ,မြင်းခြံ,Mandalay,Myingyan,Myingyan,MMR010017
+မန္တလေးတိုင်းဒေသကြီး,မြင်းခြံ,တောင်သာ,Mandalay,Myingyan,Taungtha,MMR010018
+မန္တလေးတိုင်းဒေသကြီး,မြင်းခြံ,နွားထိုးကြီး,Mandalay,Myingyan,Natogyi,MMR010019
+မန္တလေးတိုင်းဒေသကြီး,ညောင်ဦး,ကျောက်ပန်းတောင်း,Mandalay,Nyaung-U,Kyaukpadaung,MMR010020
+မန္တလေးတိုင်းဒေသကြီး,မြင်းခြံ,ငါန်းဇွန်,Mandalay,Myingyan,Ngazun,MMR010021
+မန္တလေးတိုင်းဒေသကြီး,ညောင်ဦး,ညောင်ဦး,Mandalay,Nyaung-U,Nyaung-U,MMR010022
+မန္တလေးတိုင်းဒေသကြီး,ရမည်းသင်း,ရမည်းသင်း,Mandalay,Yamethin,Yamethin,MMR010023
+မန္တလေးတိုင်းဒေသကြီး,ရမည်းသင်း,ပျော်ဘွယ်,Mandalay,Yamethin,Pyawbwe,MMR010024
+မန္တလေးတိုင်းဒေသကြီး,မိတ္ထီလာ,မိတ္ထီလာ,Mandalay,Meiktila,Meiktila,MMR010028
+မန္တလေးတိုင်းဒေသကြီး,မိတ္ထီလာ,မလှိုင်,Mandalay,Meiktila,Mahlaing,MMR010029
+မန္တလေးတိုင်းဒေသကြီး,မိတ္ထီလာ,သာစည်,Mandalay,Meiktila,Thazi,MMR010030
+မန္တလေးတိုင်းဒေသကြီး,မိတ္ထီလာ,ဝမ်းတွင်း,Mandalay,Meiktila,Wundwin,MMR010031
+မွန်ပြည်နယ်,မော်လမြိုင်,မော်လမြိုင်,Mon,Mawlamyine,Mawlamyine,MMR011001
+မွန်ပြည်နယ်,မော်လမြိုင်,ကျိုက်မရော,Mon,Mawlamyine,Kyaikmaraw,MMR011002
+မွန်ပြည်နယ်,မော်လမြိုင်,ချောင်းဆုံ,Mon,Mawlamyine,Chaungzon,MMR011003
+မွန်ပြည်နယ်,မော်လမြိုင်,သံဖြူဇရပ်,Mon,Mawlamyine,Thanbyuzayat,MMR011004
+မွန်ပြည်နယ်,မော်လမြိုင်,မုဒုံ,Mon,Mawlamyine,Mudon,MMR011005
+မွန်ပြည်နယ်,မော်လမြိုင်,ရေး,Mon,Mawlamyine,Ye,MMR011006
+မွန်ပြည်နယ်,သထုံ,သထုံ,Mon,Thaton,Thaton,MMR011007
+မွန်ပြည်နယ်,သထုံ,ပေါင်,Mon,Thaton,Paung,MMR011008
+မွန်ပြည်နယ်,သထုံ,ကျိုက်ထို,Mon,Thaton,Kyaikto,MMR011009
+မွန်ပြည်နယ်,သထုံ,ဘီးလင်း,Mon,Thaton,Bilin,MMR011010
+ရခိုင်ပြည်နယ်,စစ်တွေ,စစ်တွေ,Rakhine,Sittwe,Sittwe,MMR012001
+ရခိုင်ပြည်နယ်,စစ်တွေ,ပုဏ္ဏားကျွန်း,Rakhine,Sittwe,Ponnagyun,MMR012002
+ရခိုင်ပြည်နယ်,မြောက်ဦး,မြောက်ဦး,Rakhine,Mrauk-U,Mrauk-U,MMR012003
+ရခိုင်ပြည်နယ်,မြောက်ဦး,ကျောက်တော်,Rakhine,Mrauk-U,Kyauktaw,MMR012004
+ရခိုင်ပြည်နယ်,မြောက်ဦး,မင်းပြား,Rakhine,Mrauk-U,Minbya,MMR012005
+ရခိုင်ပြည်နယ်,မြောက်ဦး,မြေပုံ,Rakhine,Mrauk-U,Myebon,MMR012006
+ရခိုင်ပြည်နယ်,စစ်တွေ,ပေါက်တော,Rakhine,Sittwe,Pauktaw,MMR012007
+ရခိုင်ပြည်နယ်,စစ်တွေ,ရသေ့တောင်,Rakhine,Sittwe,Rathedaung,MMR012008
+ရခိုင်ပြည်နယ်,မောင်တော,မောင်တော,Rakhine,Maungdaw,Maungdaw,MMR012009
+ရခိုင်ပြည်နယ်,မောင်တော,ဘူးသီးတောင်,Rakhine,Maungdaw,Buthidaung,MMR012010
+ရခိုင်ပြည်နယ်,ကျောက်ဖြူ,ကျောက်ဖြူ,Rakhine,Kyaukpyu,Kyaukpyu,MMR012011
+ရခိုင်ပြည်နယ်,ကျောက်ဖြူ,မာန်အောင်,Rakhine,Kyaukpyu,Munaung,MMR012012
+ရခိုင်ပြည်နယ်,ကျောက်ဖြူ,ရမ်းဗြဲ,Rakhine,Kyaukpyu,Ramree,MMR012013
+ရခိုင်ပြည်နယ်,ကျောက်ဖြူ,အမ်း,Rakhine,Kyaukpyu,Ann,MMR012014
+ရခိုင်ပြည်နယ်,သံတွဲ,သံတွဲ,Rakhine,Thandwe,Thandwe,MMR012015
+ရခိုင်ပြည်နယ်,သံတွဲ,တောင်ကုတ်,Rakhine,Thandwe,Toungup,MMR012016
+ရခိုင်ပြည်နယ်,သံတွဲ,ဂွ,Rakhine,Thandwe,Gwa,MMR012017
+ရန်ကုန်တိုင်းဒေသကြီး,ရန်ကုန်(မြောက်ပိုင်း),အင်းစိန်,Yangon,Yangon (North),Insein,MMR013001
+ရန်ကုန်တိုင်းဒေသကြီး,ရန်ကုန်(မြောက်ပိုင်း),မင်္ဂလာဒုံ,Yangon,Yangon (North),Mingaladon,MMR013002
+ရန်ကုန်တိုင်းဒေသကြီး,ရန်ကုန်(မြောက်ပိုင်း),မှော်ဘီ,Yangon,Yangon (North),Hmawbi,MMR013003
+ရန်ကုန်တိုင်းဒေသကြီး,ရန်ကုန်(မြောက်ပိုင်း),လှည်းကူး,Yangon,Yangon (North),Hlegu,MMR013004
+ရန်ကုန်တိုင်းဒေသကြီး,ရန်ကုန်(မြောက်ပိုင်း),တိုက်ကြီး,Yangon,Yangon (North),Taikkyi,MMR013005
+ရန်ကုန်တိုင်းဒေသကြီး,ရန်ကုန်(မြောက်ပိုင်း),ထန်းတပင်,Yangon,Yangon (North),Htantabin,MMR013006
+ရန်ကုန်တိုင်းဒေသကြီး,ရန်ကုန်(မြောက်ပိုင်း),ရွှေပြည်သာ,Yangon,Yangon (North),Shwepyithar,MMR013007
+ရန်ကုန်တိုင်းဒေသကြီး,ရန်ကုန်(အရှေ့ပိုင်း),သင်္ဃန်းကျွန်း,Yangon,Yangon (East),Thingangyun,MMR013009
+ရန်ကုန်တိုင်းဒေသကြီး,ရန်ကုန်(အရှေ့ပိုင်း),ရန်ကင်း,Yangon,Yangon (East),Yankin,MMR013010
+ရန်ကုန်တိုင်းဒေသကြီး,ရန်ကုန်(အရှေ့ပိုင်း),တောင်ဥက္ကလာပ,Yangon,Yangon (East),South Okkalapa,MMR013011
+ရန်ကုန်တိုင်းဒေသကြီး,ရန်ကုန်(အရှေ့ပိုင်း),မြောက်ဥက္ကလာပ,Yangon,Yangon (East),North Okkalapa,MMR013012
+ရန်ကုန်တိုင်းဒေသကြီး,ရန်ကုန်(အရှေ့ပိုင်း),သာကေတ,Yangon,Yangon (East),Thaketa,MMR013013
+ရန်ကုန်တိုင်းဒေသကြီး,ရန်ကုန်(အရှေ့ပိုင်း),ဒေါပုံ,Yangon,Yangon (East),Dawbon,MMR013014
+ရန်ကုန်တိုင်းဒေသကြီး,ရန်ကုန်(အရှေ့ပိုင်း),တာမွေ,Yangon,Yangon (East),Tamwe,MMR013015
+ရန်ကုန်တိုင်းဒေသကြီး,ရန်ကုန်(အရှေ့ပိုင်း),ပုဇွန်တောင်,Yangon,Yangon (East),Pazundaung,MMR013016
+ရန်ကုန်တိုင်းဒေသကြီး,ရန်ကုန်(အရှေ့ပိုင်း),ဗိုလ်တထောင်,Yangon,Yangon (East),Botahtaung,MMR013017
+ရန်ကုန်တိုင်းဒေသကြီး,ရန်ကုန်(အရှေ့ပိုင်း),ဒဂုံမြို့သစ် (တောင်ပိုင်း),Yangon,Yangon (East),Dagon Myothit (South),MMR013018
+ရန်ကုန်တိုင်းဒေသကြီး,ရန်ကုန်(အရှေ့ပိုင်း),ဒဂုံမြို့သစ် (မြောက်ပိုင်း),Yangon,Yangon (East),Dagon Myothit (North),MMR013019
+ရန်ကုန်တိုင်းဒေသကြီး,ရန်ကုန်(အရှေ့ပိုင်း),ဒဂုံမြို့သစ် (အရှေ့ပိုင်း),Yangon,Yangon (East),Dagon Myothit (East),MMR013020
+ရန်ကုန်တိုင်းဒေသကြီး,ရန်ကုန်(အရှေ့ပိုင်း),ဒဂုံမြို့သစ် (ဆိပ်ကမ်း),Yangon,Yangon (East),Dagon Myothit (Seikkan),MMR013021
+ရန်ကုန်တိုင်းဒေသကြီး,ရန်ကုန်(အရှေ့ပိုင်း),မင်္ဂလာတောင်ညွန့်,Yangon,Yangon (East),Mingalartaungnyunt,MMR013022
+ရန်ကုန်တိုင်းဒေသကြီး,ရန်ကုန်(တောင်ပိုင်း),သန်လျင်,Yangon,Yangon (South),Thanlyin,MMR013023
+ရန်ကုန်တိုင်းဒေသကြီး,ရန်ကုန်(တောင်ပိုင်း),ကျောက်တန်း,Yangon,Yangon (South),Kyauktan,MMR013024
+ရန်ကုန်တိုင်းဒေသကြီး,ရန်ကုန်(တောင်ပိုင်း),သုံးခွ,Yangon,Yangon (South),Thongwa,MMR013025
+ရန်ကုန်တိုင်းဒေသကြီး,ရန်ကုန်(တောင်ပိုင်း),ခရမ်း,Yangon,Yangon (South),Kayan,MMR013026
+ရန်ကုန်တိုင်းဒေသကြီး,ရန်ကုန်(တောင်ပိုင်း),တွံတေး,Yangon,Yangon (South),Twantay,MMR013027
+ရန်ကုန်တိုင်းဒေသကြီး,ရန်ကုန်(တောင်ပိုင်း),ကော့မှူး,Yangon,Yangon (South),Kawhmu,MMR013028
+ရန်ကုန်တိုင်းဒေသကြီး,ရန်ကုန်(တောင်ပိုင်း),ကွမ်းခြံကုန်း,Yangon,Yangon (South),Kungyangon,MMR013029
+ရန်ကုန်တိုင်းဒေသကြီး,ရန်ကုန်(တောင်ပိုင်း),ဒလ,Yangon,Yangon (South),Dala,MMR013030
+ရန်ကုန်တိုင်းဒေသကြီး,ရန်ကုန်(တောင်ပိုင်း),ဆိပ်ကြီး/ခနောင်တို,Yangon,Yangon (South),Seikgyikanaungto,MMR013031
+ရန်ကုန်တိုင်းဒေသကြီး,ရန်ကုန်(တောင်ပိုင်း),ကိုကိုးကျွန်း,Yangon,Yangon (South),Cocokyun,MMR013032
+ရန်ကုန်တိုင်းဒေသကြီး,ရန်ကုန်(အနောက်ပိုင်း),ကျောက်တံတား,Yangon,Yangon (West),Kyauktada,MMR013033
+ရန်ကုန်တိုင်းဒေသကြီး,ရန်ကုန်(အနောက်ပိုင်း),ပန်းဘဲတန်း,Yangon,Yangon (West),Pabedan,MMR013034
+ရန်ကုန်တိုင်းဒေသကြီး,ရန်ကုန်(အနောက်ပိုင်း),လမ်းမတော်,Yangon,Yangon (West),Lanmadaw,MMR013035
+ရန်ကုန်တိုင်းဒေသကြီး,ရန်ကုန်(အနောက်ပိုင်း),လသာ,Yangon,Yangon (West),Latha,MMR013036
+ရန်ကုန်တိုင်းဒေသကြီး,ရန်ကုန်(အနောက်ပိုင်း),အလုံ,Yangon,Yangon (West),Ahlone,MMR013037
+ရန်ကုန်တိုင်းဒေသကြီး,ရန်ကုန်(အနောက်ပိုင်း),ကြည့်မြင်တိုင်,Yangon,Yangon (West),Kyeemyindaing,MMR013038
+ရန်ကုန်တိုင်းဒေသကြီး,ရန်ကုန်(အနောက်ပိုင်း),စမ်းချောင်း,Yangon,Yangon (West),Sanchaung,MMR013039
+ရန်ကုန်တိုင်းဒေသကြီး,ရန်ကုန်(အနောက်ပိုင်း),လှိုင်,Yangon,Yangon (West),Hlaing,MMR013040
+ရန်ကုန်တိုင်းဒေသကြီး,ရန်ကုန်(အနောက်ပိုင်း),ကမာရွတ်,Yangon,Yangon (West),Kamaryut,MMR013041
+ရန်ကုန်တိုင်းဒေသကြီး,ရန်ကုန်(အနောက်ပိုင်း),မရမ်းကုန်း,Yangon,Yangon (West),Mayangone,MMR013042
+ရန်ကုန်တိုင်းဒေသကြီး,ရန်ကုန်(အနောက်ပိုင်း),ဒဂုံ,Yangon,Yangon (West),Dagon,MMR013043
+ရန်ကုန်တိုင်းဒေသကြီး,ရန်ကုန်(အနောက်ပိုင်း),ဗဟန်း,Yangon,Yangon (West),Bahan,MMR013044
+ရန်ကုန်တိုင်းဒေသကြီး,ရန်ကုန်(မြောက်ပိုင်း),လှိုင်သာယာ (အရှေ့ပိုင်း),Yangon,Yangon (North),Hlaingtharya (East),MMR013046
+ရန်ကုန်တိုင်းဒေသကြီး,ရန်ကုန်(မြောက်ပိုင်း),လှိုင်သာယာ (အနောက်ပိုင်း),Yangon,Yangon (North),Hlaingtharya (West),MMR013047
+ရှမ်းပြည်နယ် (တောင်),တောင်ကြီး,တောင်ကြီး,Shan (South),Taunggyi,Taunggyi,MMR014001
+ရှမ်းပြည်နယ် (တောင်),တောင်ကြီး,ညောင်ရွှေ,Shan (South),Taunggyi,Nyaungshwe,MMR014002
+ရှမ်းပြည်နယ် (တောင်),ပအိုဝ်း ကိုယ်ပိုင်အုပ်ချုပ်ခွင့်ရဒေသ,ဟိုပုံး,Shan (South),Pa-O Self-Administered Zone,Hopong,MMR014003
+ရှမ်းပြည်နယ် (တောင်),ပအိုဝ်း ကိုယ်ပိုင်အုပ်ချုပ်ခွင့်ရဒေသ,ဆီဆိုင်,Shan (South),Pa-O Self-Administered Zone,Hsihseng,MMR014004
+ရှမ်းပြည်နယ် (တောင်),တောင်ကြီး,ကလော,Shan (South),Taunggyi,Kalaw,MMR014005
+ရှမ်းပြည်နယ် (တောင်),ဓနု ကိုယ်ပိုင်အုပ်ချုပ်ခွင့်ရဒေသ,ပင်းတယ,Shan (South),Danu Self-Administered Zone,Pindaya,MMR014006
+ရှမ်းပြည်နယ် (တောင်),ဓနု ကိုယ်ပိုင်အုပ်ချုပ်ခွင့်ရဒေသ,ရွာငံ,Shan (South),Danu Self-Administered Zone,Ywangan,MMR014007
+ရှမ်းပြည်နယ် (တောင်),တောင်ကြီး,ရပ်စောက်,Shan (South),Taunggyi,Lawksawk,MMR014008
+ရှမ်းပြည်နယ် (တောင်),ပအိုဝ်း ကိုယ်ပိုင်အုပ်ချုပ်ခွင့်ရဒေသ,ပင်လောင်း,Shan (South),Pa-O Self-Administered Zone,Pinlaung,MMR014009
+ရှမ်းပြည်နယ် (တောင်),တောင်ကြီး,ဖယ်ခုံ,Shan (South),Taunggyi,Pekon,MMR014010
+ရှမ်းပြည်နယ် (တောင်),လွိုင်လင်,လွိုင်လင်,Shan (South),Loilen,Loilen,MMR014011
+ရှမ်းပြည်နယ် (တောင်),လွိုင်လင်,လဲချား,Shan (South),Loilen,Laihka,MMR014012
+ရှမ်းပြည်နယ် (တောင်),လွိုင်လင်,နမ့်စန်,Shan (South),Loilen,Nansang,MMR014013
+ရှမ်းပြည်နယ် (တောင်),လွိုင်လင်,ကွန်ဟိန်း,Shan (South),Loilen,Kunhing,MMR014014
+ရှမ်းပြည်နယ် (တောင်),လွိုင်လင်,ကျေးသီး,Shan (South),Loilen,Kyethi,MMR014015
+ရှမ်းပြည်နယ် (တောင်),လွိုင်လင်,မိုင်းကိုင်,Shan (South),Loilen,Mongkaing,MMR014016
+ရှမ်းပြည်နယ် (တောင်),လွိုင်လင်,မိုင်းရှူး,Shan (South),Loilen,Monghsu,MMR014017
+ရှမ်းပြည်နယ် (တောင်),လင်းခေး,လင်းခေး,Shan (South),Langkho,Langkho,MMR014018
+ရှမ်းပြည်နယ် (တောင်),လင်းခေး,မိုးနဲ,Shan (South),Langkho,Mongnai,MMR014019
+ရှမ်းပြည်နယ် (တောင်),လင်းခေး,မောက်မယ်,Shan (South),Langkho,Mawkmai,MMR014020
+ရှမ်းပြည်နယ် (တောင်),လင်းခေး,မိုင်းပန်,Shan (South),Langkho,Mongpan,MMR014021
+ရှမ်းပြည်နယ် (မြောက်),လားရှိုး,လားရှိုး,Shan (North),Lashio,Lashio,MMR015001
+ရှမ်းပြည်နယ် (မြောက်),လားရှိုး,သိန္နီ,Shan (North),Lashio,Hseni,MMR015002
+ရှမ်းပြည်နယ် (မြောက်),လားရှိုး,မိုင်းရယ်,Shan (North),Lashio,Mongyai,MMR015003
+ရှမ်းပြည်နယ် (မြောက်),လားရှိုး,တန့်ယန်း,Shan (North),Lashio,Tangyan,MMR015004
+ရှမ်းပြည်နယ် (မြောက်),မက်မန်း,ပန်ဆန်း,Shan (North),Matman,Pangsang,MMR015005
+ရှမ်းပြည်နယ် (မြောက်),မက်မန်း,နားဖန်း,Shan (North),Matman,Narphan,MMR015006
+ရှမ်းပြည်နယ် (မြောက်),ဟိုပန်,ပန်ဝိုင်,Shan (North),Hopang,Pangwaun,MMR015007
+ရှမ်းပြည်နယ် (မြောက်),ဟိုပန်,မိုင်းမော,Shan (North),Hopang,Mongmao,MMR015008
+ရှမ်းပြည်နယ် (မြောက်),မူဆယ်,မူဆယ်,Shan (North),Muse,Muse,MMR015009
+ရှမ်းပြည်နယ် (မြောက်),မူဆယ်,နမ့်ခမ်း,Shan (North),Muse,Namhkan,MMR015010
+ရှမ်းပြည်နယ် (မြောက်),မူဆယ်,ကွတ်ခိုင်,Shan (North),Muse,Kutkai,MMR015011
+ရှမ်းပြည်နယ် (မြောက်),ကျောက်မဲ,ကျောက်မဲ,Shan (North),Kyaukme,Kyaukme,MMR015012
+ရှမ်းပြည်နယ် (မြောက်),ကျောက်မဲ,နောင်ချို,Shan (North),Kyaukme,Nawnghkio,MMR015013
+ရှမ်းပြည်နယ် (မြောက်),ကျောက်မဲ,သီပေါ,Shan (North),Kyaukme,Hsipaw,MMR015014
+ရှမ်းပြည်နယ် (မြောက်),ကျောက်မဲ,နမ္မတူ,Shan (North),Kyaukme,Namtu,MMR015015
+ရှမ်းပြည်နယ် (မြောက်),ပလောင် ကိုယ်ပိုင်အုပ်ချုပ်ခွင့်ရဒေသ,နမ့်ဆန်,Shan (North),Pa Laung Self-Administered Zone,Namhsan,MMR015016
+ရှမ်းပြည်နယ် (မြောက်),မိုးမိတ်,မိုးမိတ်,Shan (North),Mongmit,Mongmit,MMR015017
+ရှမ်းပြည်နယ် (မြောက်),မိုးမိတ်,မဘိမ်း,Shan (North),Mongmit,Mabein,MMR015018
+ရှမ်းပြည်နယ် (မြောက်),ပလောင် ကိုယ်ပိုင်အုပ်ချုပ်ခွင့်ရဒေသ,မန်တုံ,Shan (North),Pa Laung Self-Administered Zone,Manton,MMR015019
+ရှမ်းပြည်နယ် (မြောက်),လားရှိုး,ကွမ်းလုံ,Shan (North),Lashio,Kunlong,MMR015020
+ရှမ်းပြည်နယ် (မြောက်),ဟိုပန်,ဟိုပန်,Shan (North),Hopang,Hopang,MMR015021
+ရှမ်းပြည်နယ် (မြောက်),ကိုးကန့် ကိုယ်ပိုင်အုပ်ချုပ်ခွင့်ရဒေသ,လောက်ကိုင်,Shan (North),Kokang Self-Administered Zone,Laukkaing,MMR015022
+ရှမ်းပြည်နယ် (မြောက်),ကိုးကန့် ကိုယ်ပိုင်အုပ်ချုပ်ခွင့်ရဒေသ,ကုန်းကြမ်း,Shan (North),Kokang Self-Administered Zone,Konkyan,MMR015023
+ရှမ်းပြည်နယ် (မြောက်),မက်မန်း,မက်မန်း,Shan (North),Matman,Matman,MMR015024
+ရှမ်းပြည်နယ် (အရှေ့),ကျိုင်းတုံ,ကျိုင်းတုံ,Shan (East),Kengtung,Kengtung,MMR016001
+ရှမ်းပြည်နယ် (အရှေ့),ကျိုင်းတုံ,မိုင်းခတ်,Shan (East),Kengtung,Mongkhet,MMR016002
+ရှမ်းပြည်နယ် (အရှေ့),ကျိုင်းတုံ,မိုင်းယန်း,Shan (East),Kengtung,Mongyang,MMR016003
+ရှမ်းပြည်နယ် (အရှေ့),ကျိုင်းတုံ,မိုင်းလား,Shan (East),Kengtung,Mongla,MMR016005
+ရှမ်းပြည်နယ် (အရှေ့),မိုင်းဆတ်,မိုင်းဆတ်,Shan (East),Monghsat,Monghsat,MMR016006
+ရှမ်းပြည်နယ် (အရှေ့),ကျိုင်းတုံ,မိုင်းပျဉ်း,Shan (East),Kengtung,Mongping,MMR016007
+ရှမ်းပြည်နယ် (အရှေ့),မိုင်းဆတ်,မိုင်းတုံ,Shan (East),Monghsat,Mongton,MMR016008
+ရှမ်းပြည်နယ် (အရှေ့),တာချီလိတ်,တာချီလိတ်,Shan (East),Tachileik,Tachileik,MMR016009
+ရှမ်းပြည်နယ် (အရှေ့),တာချီလိတ်,မိုင်းဖြတ်,Shan (East),Tachileik,Monghpyak,MMR016010
+ရှမ်းပြည်နယ် (အရှေ့),တာချီလိတ်,မိုင်းယောင်း,Shan (East),Tachileik,Mongyawng,MMR016011
+ဧရာဝတီတိုင်းဒေသကြီး,ပုသိမ်,ပုသိမ်,Ayeyarwady,Pathein,Pathein,MMR017001
+ဧရာဝတီတိုင်းဒေသကြီး,ပုသိမ်,ကန်ကြီးထောင့်,Ayeyarwady,Pathein,Kangyidaunt,MMR017002
+ဧရာဝတီတိုင်းဒေသကြီး,ပုသိမ်,သာပေါင်း,Ayeyarwady,Pathein,Thabaung,MMR017003
+ဧရာဝတီတိုင်းဒေသကြီး,ပုသိမ်,ငပုတော,Ayeyarwady,Pathein,Ngapudaw,MMR017004
+ဧရာဝတီတိုင်းဒေသကြီး,ပုသိမ်,ကျုံပျော်,Ayeyarwady,Pathein,Kyonpyaw,MMR017005
+ဧရာဝတီတိုင်းဒေသကြီး,ပုသိမ်,ရေကြည်,Ayeyarwady,Pathein,Yegyi,MMR017006
+ဧရာဝတီတိုင်းဒေသကြီး,ပုသိမ်,ကျောင်းကုန်း,Ayeyarwady,Pathein,Kyaunggon,MMR017007
+ဧရာဝတီတိုင်းဒေသကြီး,ဟင်္သာတ,ဟင်္သာတ,Ayeyarwady,Hinthada,Hinthada,MMR017008
+ဧရာဝတီတိုင်းဒေသကြီး,ဟင်္သာတ,ဇလွန်,Ayeyarwady,Hinthada,Zalun,MMR017009
+ဧရာဝတီတိုင်းဒေသကြီး,ဟင်္သာတ,လေးမျက်နှာ,Ayeyarwady,Hinthada,Lemyethna,MMR017010
+ဧရာဝတီတိုင်းဒေသကြီး,ဟင်္သာတ,မြန်အောင်,Ayeyarwady,Hinthada,Myanaung,MMR017011
+ဧရာဝတီတိုင်းဒေသကြီး,ဟင်္သာတ,ကြံခင်း,Ayeyarwady,Hinthada,Kyangin,MMR017012
+ဧရာဝတီတိုင်းဒေသကြီး,ဟင်္သာတ,အင်္ဂပူ,Ayeyarwady,Hinthada,Ingapu,MMR017013
+ဧရာဝတီတိုင်းဒေသကြီး,မြောင်းမြ,မြောင်းမြ,Ayeyarwady,Myaungmya,Myaungmya,MMR017014
+ဧရာဝတီတိုင်းဒေသကြီး,မြောင်းမြ,အိမ်မဲ,Ayeyarwady,Myaungmya,Einme,MMR017015
+ဧရာဝတီတိုင်းဒေသကြီး,လပွတ္တာ,လပွတ္တာ,Ayeyarwady,Labutta,Labutta,MMR017016
+ဧရာဝတီတိုင်းဒေသကြီး,မြောင်းမြ,ဝါးခယ်မ,Ayeyarwady,Myaungmya,Wakema,MMR017017
+ဧရာဝတီတိုင်းဒေသကြီး,လပွတ္တာ,မော်လမြိုင်ကျွန်း,Ayeyarwady,Labutta,Mawlamyinegyun,MMR017018
+ဧရာဝတီတိုင်းဒေသကြီး,မအူပင်,မအူပင်,Ayeyarwady,Maubin,Maubin,MMR017019
+ဧရာဝတီတိုင်းဒေသကြီး,မအူပင်,ပန်းတနော်,Ayeyarwady,Maubin,Pantanaw,MMR017020
+ဧရာဝတီတိုင်းဒေသကြီး,မအူပင်,ညောင်တုန်း,Ayeyarwady,Maubin,Nyaungdon,MMR017021
+ဧရာဝတီတိုင်းဒေသကြီး,မအူပင်,ဓနုဖြူ,Ayeyarwady,Maubin,Danubyu,MMR017022
+ဧရာဝတီတိုင်းဒေသကြီး,ဖျာပုံ,ဖျာပုံ,Ayeyarwady,Pyapon,Pyapon,MMR017023
+ဧရာဝတီတိုင်းဒေသကြီး,ဖျာပုံ,ဘိုကလေး,Ayeyarwady,Pyapon,Bogale,MMR017024
+ဧရာဝတီတိုင်းဒေသကြီး,ဖျာပုံ,ကျိုက်လတ်,Ayeyarwady,Pyapon,Kyaiklat,MMR017025
+ဧရာဝတီတိုင်းဒေသကြီး,ဖျာပုံ,ဒေးဒရဲ,Ayeyarwady,Pyapon,Dedaye,MMR017026
+နေပြည်တော်,ဥတ္တရ,ဇေယျာသီရိ,Nay Pyi Taw,Oke Ta Ra,Zay Yar Thi Ri,MMR018001
+နေပြည်တော်,ဒက္ခိဏ,ဇမ္ဗူသီရိ,Nay Pyi Taw,Det Khi Na,Za Bu Thi Ri,MMR018002
+နေပြည်တော်,ဥတ္တရ,တပ်ကုန်း,Nay Pyi Taw,Oke Ta Ra,Tatkon,MMR018003
+နေပြည်တော်,ဒက္ခိဏ,ဒက္ခိဏသီရိ,Nay Pyi Taw,Det Khi Na,Det Khi Na Thi Ri,MMR018004
+နေပြည်တော်,ဥတ္တရ,ပုဗ္ဗသီရိ,Nay Pyi Taw,Oke Ta Ra,Poke Ba Thi Ri,MMR018005
+နေပြည်တော်,ဒက္ခိဏ,ပျဉ်းမနား,Nay Pyi Taw,Det Khi Na,Pyinmana,MMR018006
+နေပြည်တော်,ဒက္ခိဏ,လယ်ဝေး,Nay Pyi Taw,Det Khi Na,Lewe,MMR018007
+နေပြည်တော်,ဥတ္တရ,ဥတ္တရသီရိ,Nay Pyi Taw,Oke Ta Ra,Oke Ta Ra Thi Ri,MMR018008

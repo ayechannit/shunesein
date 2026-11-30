@@ -39,6 +39,9 @@ const {
   VIEW_REPORT_JOURNAL_REGISTER,
   VIEW_REPORT_SALES_BY_CATEGORY,
   VIEW_REPORT_PAYMENT_METHOD_ANALYSIS,
+  VIEW_REPORT_SALES_BY_AREA,
+  VIEW_REPORT_SALES_BY_AREA_PRODUCT,
+  VIEW_REPORT_OUTSTANDING_BY_AREA,
 } = require('../utils/permissions');
 
 const router = express.Router();
@@ -84,5 +87,10 @@ router.get('/balance-sheet', verifyToken, checkPermission(VIEW_REPORT_BALANCE_SH
 router.get('/journal-register', verifyToken, checkPermission(VIEW_REPORT_JOURNAL_REGISTER), reportCtrl.getJournalRegister);
 router.get('/sales-by-category', verifyToken, checkPermission(VIEW_REPORT_SALES_BY_CATEGORY), reportCtrl.getSalesByCategory);
 router.get('/payment-method-analysis', verifyToken, checkPermission(VIEW_REPORT_PAYMENT_METHOD_ANALYSIS), reportCtrl.getPaymentMethodAnalysis);
+
+// Customer areas - market analysis (migration 039).
+router.get('/sales-by-area', verifyToken, checkPermission(VIEW_REPORT_SALES_BY_AREA), reportCtrl.getSalesByArea);
+router.get('/sales-by-area-product', verifyToken, checkPermission(VIEW_REPORT_SALES_BY_AREA_PRODUCT), reportCtrl.getSalesByAreaProduct);
+router.get('/outstanding-by-area', verifyToken, checkPermission(VIEW_REPORT_OUTSTANDING_BY_AREA), reportCtrl.getOutstandingByArea);
 
 module.exports = router;

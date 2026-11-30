@@ -18,7 +18,10 @@ const tableColumnFallbacks = {
   categories: ['id', 'name', 'description', 'created_at'],
   products: ['id', 'product_code', 'barcode', 'name', 'category_id', 'group_name', 'unit', 'contains', 'cost_price', 'markup_type', 'markup_value', 'selling_price', 'min_stock_level', 'product_type_id', 'status', 'created_at', 'updated_at'],
   suppliers: ['id', 'name', 'contact_person', 'phone', 'email', 'address', 'outstanding_balance', 'created_at'],
-  customers: ['id', 'name', 'customer_type', 'contact_person', 'phone', 'email', 'address', 'credit_limit', 'outstanding_balance', 'created_at'],
+  customers: ['id', 'name', 'customer_type', 'contact_person', 'phone', 'email', 'address', 'credit_limit', 'outstanding_balance', 'township_id', 'created_at'],
+  divisions: ['id', 'name', 'created_at'],
+  cities: ['id', 'division_id', 'name', 'created_at'],
+  townships: ['id', 'city_id', 'name', 'created_at'],
   warehouses: ['id', 'name', 'location', 'warehouse_type', 'created_at'],
   accounts: ['id', 'name', 'account_type', 'account_number', 'bank_name', 'balance', 'created_at'],
   payment_methods: ['id', 'code', 'name', 'description', 'is_active'],
@@ -69,7 +72,61 @@ const importZeroDefaultColumns = {
 // even though the column itself is nullable at the DB level.
 const requiredColumnsByTable = {
   products: ['product_code', 'barcode'],
+  // Customer area (migration 039): required for new customers and on every
+  // edit, so existing customers get one the next time they're saved.
+  customers: ['township_id'],
 };
+const requiredColumnLabels = {
+  township_id: 'Township',
+};
+
+// Customer areas (migration 039): list reads come from a joined source so the
+// list shows names and can filter/sort by city or division. Writes still go to
+// the plain table. `extraColumns` are the joined, read-only columns.
+const AREA_JOINS = `
+  LEFT JOIN townships t ON t.id = x.township_id
+  LEFT JOIN cities ci ON ci.id = t.city_id
+  LEFT JOIN divisions d ON d.id = ci.division_id`;
+const listSources = {
+  customers: {
+    from: `(SELECT x.*, t.name AS township_name, ci.id AS city_id, ci.name AS city_name,
+                   d.id AS division_id, d.name AS division_name
+            FROM customers x ${AREA_JOINS}) src`,
+    extraColumns: ['township_name', 'city_id', 'city_name', 'division_id', 'division_name'],
+  },
+  cities: {
+    from: `(SELECT x.*, d.name AS division_name, x.name || ' (' || d.name || ')' AS full_name
+            FROM cities x JOIN divisions d ON d.id = x.division_id) src`,
+    extraColumns: ['division_name', 'full_name'],
+  },
+  townships: {
+    from: `(SELECT x.*, ci.name AS city_name, ci.division_id, d.name AS division_name,
+                   x.name || ' (' || ci.name || ', ' || d.name || ')' AS full_name
+            FROM townships x JOIN cities ci ON ci.id = x.city_id JOIN divisions d ON d.id = ci.division_id) src`,
+    extraColumns: ['city_name', 'division_id', 'division_name', 'full_name'],
+  },
+};
+
+// Finds a division / city by name (any letter case, extra spaces ignored),
+// creating it when missing. Used by the area CSV imports.
+const ensureDivision = async (client, name, counts) => {
+  const found = await client.query('SELECT id FROM divisions WHERE LOWER(TRIM(name)) = LOWER(TRIM($1))', [name]);
+  if (found.rows[0]) return found.rows[0].id;
+  const created = await client.query('INSERT INTO divisions (name) VALUES (TRIM($1)) RETURNING id', [name]);
+  if (counts) counts.divisions += 1;
+  return created.rows[0].id;
+};
+const ensureCity = async (client, divisionId, name, counts) => {
+  const found = await client.query(
+    'SELECT id FROM cities WHERE division_id = $1 AND LOWER(TRIM(name)) = LOWER(TRIM($2))',
+    [divisionId, name]
+  );
+  if (found.rows[0]) return found.rows[0].id;
+  const created = await client.query('INSERT INTO cities (division_id, name) VALUES ($1, TRIM($2)) RETURNING id', [divisionId, name]);
+  if (counts) counts.cities += 1;
+  return created.rows[0].id;
+};
+const cell = (row, key) => String(row[key] ?? '').trim();
 
 // Columns left out of the downloadable sample CSV: system-managed values a
 // user should never type in when adding new records by import.
@@ -97,6 +154,7 @@ const sampleRows = {
     name: 'မေမေ ကုန်စုံဆိုင်', customer_type: 'Retail', contact_person: 'ဒေါ်မြ', phone: '09987654321', email: '',
     address: 'မန္တလေးမြို့', credit_limit: '0', outstanding_balance: '0',
   },
+  divisions: { name: 'မန္တလေးတိုင်းဒေသကြီး' },
   warehouses: { name: 'ပင်မ ဂိုဒေါင်', location: 'ရန်ကုန်', warehouse_type: 'Finished goods' },
   accounts: { name: 'ငွေသား', account_type: 'cash', account_number: '', bank_name: '', balance: '0' },
   payment_methods: { code: 'KPAY', name: 'KBZ Pay', description: 'မိုဘိုင်း ငွေပေးချေမှု', is_active: 'true', affects_cash_drawer: 'false' },
@@ -111,6 +169,9 @@ const sampleRows = {
 // requiredColumnsByTable.
 const sampleRequiredExtra = {
   products: ['product_type'],
+  customers: ['division', 'city', 'township'],
+  cities: ['division'],
+  townships: ['division', 'city', 'township'],
   users: ['role_id'],
 };
 
@@ -237,6 +298,148 @@ class MasterDataController {
     });
   }
 
+  // Customers CSV: the area is given by name in "division", "city" and
+  // "township" columns (any letter case). Required on every row (client
+  // decision: township is required for new and edited customers). A township
+  // that doesn't exist under that city/division is an error - add it under
+  // Townships first - rather than silently creating one from a typo. A file
+  // with township_id instead (hand-made) still works.
+  static async resolveCustomerAreas(rows) {
+    const has = (key) => Object.prototype.hasOwnProperty.call(rows[0], key);
+    const byName = has('township');
+    if (!byName && !has('township_id')) {
+      throw new HttpError(400, 'Columns "division", "city" and "township" are required. Download the Sample CSV for the format.');
+    }
+    const townships = (await db.query(
+      `SELECT t.id, LOWER(TRIM(t.name)) AS t, LOWER(TRIM(ci.name)) AS c, LOWER(TRIM(d.name)) AS d
+       FROM townships t JOIN cities ci ON ci.id = t.city_id JOIN divisions d ON d.id = ci.division_id`
+    )).rows;
+    const validIds = new Set(townships.map((t) => String(t.id)));
+    const key = (d, c, t) => `${d}\u0000${c}\u0000${t}`;
+    const byKey = new Map(townships.map((t) => [key(t.d, t.c, t.t), t.id]));
+
+    rows.forEach((row, index) => {
+      const rowNumber = index + 2;
+      const division = cell(row, 'division');
+      const city = cell(row, 'city');
+      const township = cell(row, 'township');
+      delete row.division;
+      delete row.city;
+      delete row.township;
+      if (byName && (division || city || township)) {
+        if (!division || !city || !township) {
+          throw new HttpError(400, `Row ${rowNumber}: fill in all three of division, city and township.`);
+        }
+        const id = byKey.get(key(division.toLowerCase(), city.toLowerCase(), township.toLowerCase()));
+        if (id === undefined) {
+          throw new HttpError(400, `Row ${rowNumber}: township "${township}" in city "${city}", division "${division}" does not exist. Add it under Townships first.`);
+        }
+        row.township_id = id;
+        return;
+      }
+      const id = cell(row, 'township_id');
+      if (!id) throw new HttpError(400, `Row ${rowNumber}: township is required (division, city and township).`);
+      if (!validIds.has(id)) throw new HttpError(400, `Row ${rowNumber}: township_id "${id}" does not exist.`);
+      row.township_id = Number(id);
+    });
+  }
+
+  // Divisions / Cities / Townships CSV import. Rows are matched by NAME (any
+  // letter case, extra spaces ignored): an existing one is left as it is, a
+  // missing one is created - including its division / city, so one Townships
+  // file (division, city, township) can load the whole list. Renaming is done
+  // on the page, not by import. All rows or nothing.
+  //
+  // Set-based (a handful of queries for the whole file, not several per row):
+  // the full Myanmar list is 330 rows and the database is remote, so a
+  // per-row import took minutes and could hit the proxy's request timeout.
+  importAreas = async (rows) => {
+    const counts = { divisions: 0, cities: 0, townships: 0, existing: 0 };
+    const norm = (value) => value.toLowerCase();
+    const parsed = rows.map((row, index) => {
+      const rowNumber = index + 2;
+      const need = (value, label) => {
+        if (!value) throw new HttpError(400, `Row ${rowNumber}: ${label} is required.`);
+        return value;
+      };
+      if (this.tableName === 'divisions') return { division: need(cell(row, 'name') || cell(row, 'division'), 'name') };
+      if (this.tableName === 'cities') {
+        return { division: need(cell(row, 'division'), 'division'), city: need(cell(row, 'name') || cell(row, 'city'), 'name') };
+      }
+      return {
+        division: need(cell(row, 'division'), 'division'),
+        city: need(cell(row, 'city'), 'city'),
+        township: need(cell(row, 'township') || cell(row, 'name'), 'township'),
+      };
+    });
+
+    await db.withTransaction(async (client) => {
+      // Divisions: insert the missing names (first spelling in the file wins).
+      const divisionIds = new Map((await client.query('SELECT id, LOWER(TRIM(name)) AS k FROM divisions')).rows.map((r) => [r.k, r.id]));
+      const newDivisions = [...new Map(parsed.filter((p) => !divisionIds.has(norm(p.division))).map((p) => [norm(p.division), p.division])).values()];
+      if (newDivisions.length > 0) {
+        const inserted = await client.query('INSERT INTO divisions (name) SELECT UNNEST($1::text[]) RETURNING id, LOWER(TRIM(name)) AS k', [newDivisions]);
+        inserted.rows.forEach((r) => divisionIds.set(r.k, r.id));
+        counts.divisions = inserted.rows.length;
+      }
+      if (this.tableName === 'divisions') {
+        counts.existing = parsed.length - counts.divisions;
+        return;
+      }
+
+      // Cities, keyed by division id + name.
+      const cityKey = (divisionId, name) => `${divisionId}\u0000${norm(name)}`;
+      const cityIds = new Map((await client.query('SELECT id, division_id, name FROM cities')).rows.map((r) => [cityKey(r.division_id, r.name.trim()), r.id]));
+      const newCities = new Map();
+      parsed.forEach((p) => {
+        const divisionId = divisionIds.get(norm(p.division));
+        const k = cityKey(divisionId, p.city);
+        if (!cityIds.has(k) && !newCities.has(k)) newCities.set(k, { divisionId, name: p.city });
+      });
+      if (newCities.size > 0) {
+        const list = [...newCities.values()];
+        const inserted = await client.query(
+          'INSERT INTO cities (division_id, name) SELECT * FROM UNNEST($1::int[], $2::text[]) RETURNING id, division_id, name',
+          [list.map((c) => c.divisionId), list.map((c) => c.name)]
+        );
+        inserted.rows.forEach((r) => cityIds.set(cityKey(r.division_id, r.name), r.id));
+        counts.cities = inserted.rows.length;
+      }
+      if (this.tableName === 'cities') {
+        counts.existing = parsed.length - counts.cities;
+        return;
+      }
+
+      // Townships, keyed by city id + name.
+      const townshipKey = (cityId, name) => `${cityId}\u0000${norm(name)}`;
+      const existingTownships = new Set((await client.query('SELECT city_id, name FROM townships')).rows.map((r) => townshipKey(r.city_id, r.name.trim())));
+      const newTownships = new Map();
+      parsed.forEach((p) => {
+        const cityId = cityIds.get(cityKey(divisionIds.get(norm(p.division)), p.city));
+        const k = townshipKey(cityId, p.township);
+        if (existingTownships.has(k) || newTownships.has(k)) counts.existing += 1;
+        else newTownships.set(k, { cityId, name: p.township });
+      });
+      if (newTownships.size > 0) {
+        const list = [...newTownships.values()];
+        const inserted = await client.query(
+          'INSERT INTO townships (city_id, name) SELECT * FROM UNNEST($1::int[], $2::text[]) RETURNING id',
+          [list.map((t) => t.cityId), list.map((t) => t.name)]
+        );
+        counts.townships = inserted.rows.length;
+      }
+    });
+    return counts;
+  };
+
+  // Create/update errors a user can fix get a readable 4xx instead of a 500.
+  static sendWriteError(res, error) {
+    if (error instanceof HttpError) return res.status(error.statusCode).json({ error: error.message });
+    if (error.code === '23505') return res.status(409).json({ error: 'This name (or code) already exists. Use a different one.' });
+    if (error.code === '23503') return res.status(400).json({ error: 'The selected item no longer exists. Reload the page and pick again.' });
+    return res.status(500).json({ error: error.message });
+  }
+
   static applyDerivedFields(tableName, payload = {}) {
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
       return {};
@@ -285,7 +488,7 @@ class MasterDataController {
     }
 
     const normalized = input.split('.')[0].replace(/[^a-zA-Z0-9_]/g, '');
-    const allowedColumns = tableColumnFallbacks[tableName] || [];
+    const allowedColumns = [...(tableColumnFallbacks[tableName] || []), ...(listSources[tableName]?.extraColumns || [])];
 
     if (!normalized || !allowedColumns.includes(normalized)) {
       return safeFallback;
@@ -308,7 +511,7 @@ class MasterDataController {
 
       const missingRequired = MasterDataController.getMissingRequiredColumns(this.tableName, payloadWithDerivedFields);
       if (missingRequired.length > 0) {
-        return res.status(400).json({ message: `Required field(s) missing: ${missingRequired.join(', ')}` });
+        return res.status(400).json({ message: `Required field(s) missing: ${missingRequired.map((c) => requiredColumnLabels[c] || c).join(', ')}` });
       }
 
       const placeholders = keys.map((_, i) => `$${i + 1}`).join(', ');
@@ -323,7 +526,7 @@ class MasterDataController {
       await logAction(req.user?.id, 'CREATE', this.tableName, result.rows[0].id, null, result.rows[0]);
       res.status(201).json(result.rows[0]);
     } catch (error) {
-      res.status(500).json({ error: error.message });
+      MasterDataController.sendWriteError(res, error);
     }
   };
 
@@ -335,9 +538,14 @@ class MasterDataController {
       const parsedLimit = Math.max(1, parseInt(limit, 10) || 10);
       const offset = (parsedPage - 1) * parsedLimit;
       const safeOrder = String(order).toUpperCase() === 'DESC' ? 'DESC' : 'ASC';
-      const allowedColumns = await MasterDataController.getAllowedColumns(this.tableName);
+      const source = listSources[this.tableName];
+      const allowedColumns = [
+        ...(await MasterDataController.getAllowedColumns(this.tableName)),
+        ...(source?.extraColumns || []),
+      ];
       const safeSortBy = MasterDataController.sanitizeSortField(this.tableName, sortBy, 'id');
       const selectClause = MasterDataController.buildSelectClause(this.tableName, allowedColumns);
+      const fromClause = source ? source.from : quoteIdentifier(this.tableName);
 
       const conditions = [];
       const params = [];
@@ -366,13 +574,13 @@ class MasterDataController {
       const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
 
       const dataQuery = `
-        SELECT ${selectClause} FROM ${quoteIdentifier(this.tableName)}
+        SELECT ${selectClause} FROM ${fromClause}
         ${whereClause}
         ORDER BY ${quoteIdentifier(safeSortBy)} ${safeOrder}
         LIMIT ${parsedLimit} OFFSET ${offset}
       `;
 
-      const countQuery = `SELECT COUNT(*) FROM ${quoteIdentifier(this.tableName)} ${whereClause}`;
+      const countQuery = `SELECT COUNT(*) FROM ${fromClause} ${whereClause}`;
 
       const [dataResult, countResult] = await Promise.all([
         db.query(dataQuery, params),
@@ -426,7 +634,7 @@ class MasterDataController {
 
       const missingRequired = MasterDataController.getMissingRequiredColumns(this.tableName, { ...oldRecord, ...payloadWithDerivedFields });
       if (missingRequired.length > 0) {
-        return res.status(400).json({ message: `Required field(s) missing: ${missingRequired.join(', ')}` });
+        return res.status(400).json({ message: `Required field(s) missing: ${missingRequired.map((c) => requiredColumnLabels[c] || c).join(', ')}` });
       }
 
       const setClause = keys.map((key, i) => `${quoteIdentifier(key)} = $${i + 1}`).join(', ');
@@ -442,7 +650,7 @@ class MasterDataController {
       await logAction(req.user?.id, 'UPDATE', this.tableName, id, oldRecord, result.rows[0]);
       res.json(result.rows[0]);
     } catch (error) {
-      res.status(500).json({ error: error.message });
+      MasterDataController.sendWriteError(res, error);
     }
   };
 
@@ -458,10 +666,38 @@ class MasterDataController {
       if (oldResult.rows.length === 0) return res.status(404).json({ message: 'Not found' });
       const oldRecord = oldResult.rows[0];
 
-      const result = await db.query(`DELETE FROM ${quoteIdentifier(this.tableName)} WHERE ${quoteIdentifier('id')} = $1 RETURNING ${selectClause}`, [id]);
+      if (this.tableName === 'products') {
+        // Unused opening stock goes with the product (see removeUnusedOpeningStock).
+        const removedLines = await db.withTransaction(async (client) => {
+          const product = await client.query('SELECT * FROM products WHERE id = $1 FOR UPDATE', [id]);
+          if (product.rows.length === 0) throw new HttpError(404, 'Not found');
+          const hasOpening = await client.query('SELECT EXISTS (SELECT 1 FROM stock_adjustment_items WHERE product_id = $1) AS has', [id]);
+          if (hasOpening.rows[0].has && !(await roleHasPermission(req.user?.role_id, MANAGE_STOCK))) {
+            throw new HttpError(403, 'This product has opening stock. Deleting it also removes that stock, which needs the stock adjustment permission.');
+          }
+          const lines = await openingStock.removeUnusedOpeningStock(client, { product: product.rows[0], userId: req.user?.id });
+          await client.query('DELETE FROM products WHERE id = $1', [id]);
+          await logAction(req.user?.id, 'DELETE', this.tableName, id, oldRecord, null, client);
+          return lines;
+        });
+        return res.json({
+          message: removedLines > 0
+            ? `Deleted successfully. Its opening stock (${removedLines} line(s)) was removed too.`
+            : 'Deleted successfully',
+        });
+      }
+
+      await db.query(`DELETE FROM ${quoteIdentifier(this.tableName)} WHERE ${quoteIdentifier('id')} = $1 RETURNING ${selectClause}`, [id]);
       await logAction(req.user?.id, 'DELETE', this.tableName, id, oldRecord, null);
       res.json({ message: 'Deleted successfully' });
     } catch (error) {
+      if (error instanceof HttpError) {
+        return res.status(error.statusCode).json({ error: error.message });
+      }
+      if (error.code === '23503') {
+        // Still referenced by other records (foreign key) - say so instead of a 500.
+        return res.status(409).json({ error: 'Cannot delete: this record is used by other records (transactions or settings). Remove those first.' });
+      }
       res.status(500).json({ error: error.message });
     }
   };
@@ -505,6 +741,29 @@ class MasterDataController {
           });
           return out;
         });
+      }
+
+      // Customer areas by NAME (division / city / township), never by id, so the
+      // file can be edited in Excel and imported back.
+      if (this.tableName === 'customers' || this.tableName === 'cities' || this.tableName === 'townships') {
+        const source = await db.query(`SELECT * FROM ${listSources[this.tableName].from} ORDER BY id`);
+        if (this.tableName === 'customers') {
+          fields = [...exportColumns.filter((c) => c !== 'township_id'), 'division', 'city', 'township'];
+          rows = source.rows.map((row) => {
+            const out = {};
+            fields.forEach((f) => { out[f] = row[f]; });
+            out.division = row.division_name ?? '';
+            out.city = row.city_name ?? '';
+            out.township = row.township_name ?? '';
+            return out;
+          });
+        } else if (this.tableName === 'cities') {
+          fields = ['id', 'division', 'name'];
+          rows = source.rows.map((row) => ({ id: row.id, division: row.division_name, name: row.name }));
+        } else {
+          fields = ['id', 'division', 'city', 'township'];
+          rows = source.rows.map((row) => ({ id: row.id, division: row.division_name, city: row.city_name, township: row.name }));
+        }
       }
 
       // Pass fields explicitly so an empty table still exports its header row.
@@ -552,6 +811,24 @@ class MasterDataController {
           if (this.tableName === 'products') {
             await MasterDataController.resolveProductTypes(results);
             await MasterDataController.resolveCategories(results);
+          }
+
+          // Divisions / Cities / Townships: own import (match by name, create
+          // missing parents) - see importAreas.
+          if (this.tableName === 'cities' || this.tableName === 'townships' || this.tableName === 'divisions') {
+            const counts = await this.importAreas(results);
+            fs.unlinkSync(req.file.path);
+            const parts = [];
+            if (this.tableName === 'divisions' || counts.divisions) parts.push(`${counts.divisions} division(s)`);
+            if (this.tableName !== 'divisions') parts.push(`${counts.cities} city(ies)`);
+            if (this.tableName === 'townships') parts.push(`${counts.townships} township(s)`);
+            let message = `Import complete: ${parts.join(', ')} created`;
+            if (counts.existing > 0) message += `, ${counts.existing} row(s) already existed`;
+            return res.json({ message });
+          }
+
+          if (this.tableName === 'customers') {
+            await MasterDataController.resolveCustomerAreas(results);
           }
 
           const allowedColumns = await MasterDataController.getAllowedColumns(this.tableName);
@@ -742,6 +1019,25 @@ class MasterDataController {
         } catch (error) {
           // Leave the cell blank if the lookup table isn't there.
         }
+      }
+
+      // Areas by name. Customers: an existing township, so the unchanged sample
+      // imports. Cities / Townships: the import creates missing parents.
+      const isAreaTable = ['customers', 'cities', 'townships'].includes(this.tableName);
+      const areaExample = (isAreaTable && (await db.query(
+        `SELECT d.name AS division, ci.name AS city, t.name AS township
+         FROM townships t JOIN cities ci ON ci.id = t.city_id JOIN divisions d ON d.id = ci.division_id
+         ORDER BY t.id LIMIT 1`
+      )).rows[0]) || { division: 'မန္တလေးတိုင်းဒေသကြီး', city: 'မန္တလေး', township: 'ချမ်းအေးသာဇံ' };
+      if (this.tableName === 'customers') {
+        columns.splice(columns.indexOf('township_id'), 1, 'division', 'city', 'township');
+        Object.assign(example, areaExample);
+      } else if (this.tableName === 'cities') {
+        columns.splice(0, columns.length, 'division', 'name');
+        Object.assign(example, { division: areaExample.division, name: areaExample.city });
+      } else if (this.tableName === 'townships') {
+        columns.splice(0, columns.length, 'division', 'city', 'township');
+        Object.assign(example, areaExample);
       }
 
       const row = {};

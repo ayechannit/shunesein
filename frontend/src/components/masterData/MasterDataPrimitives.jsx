@@ -33,6 +33,8 @@ const ICON_PATHS = {
   'credit-card': 'M4 7.5h16A1.5 1.5 0 0 1 21.5 9v6A1.5 1.5 0 0 1 20 16.5H4A1.5 1.5 0 0 1 2.5 15V9A1.5 1.5 0 0 1 4 7.5Zm0 3.5h16',
   settings: 'M12 8.5A3.5 3.5 0 1 0 12 15.5 3.5 3.5 0 0 0 12 8.5Zm7.5 3a7.4 7.4 0 0 0-.1-1l2-1.5-2-3.5-2.4.7a7.3 7.3 0 0 0-1.7-1L15 2h-4l-.3 2.2a7.3 7.3 0 0 0-1.7 1L6.6 4.5l-2 3.5 2 1.5a7.4 7.4 0 0 0 0 2L4.6 13l2 3.5 2.4-.7a7.3 7.3 0 0 0 1.7 1L11 20h4l.3-2.2a7.3 7.3 0 0 0 1.7-1l2.4.7 2-3.5-2-1.5a7.4 7.4 0 0 0 .1-1Z',
   tag: 'M4 12l7.5-7.5 8 8L12 20 4 12z M9 9h.01',
+  // Map pin - customer areas (Division / City / Township).
+  mapPin: 'M12 21s-6.5-6.2-6.5-11a6.5 6.5 0 0 1 13 0c0 4.8-6.5 11-6.5 11Z M12 12.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z',
   search: 'M11 18a7 7 0 1 1 0-14 7 7 0 0 1 0 14Zm10 2-4.35-4.35',
   plus: 'M12 5v14M5 12h14',
   close: 'M18 6 6 18M6 6l12 12',
@@ -378,17 +380,28 @@ export const SearchToolbar = ({
         {filters.map((filter) => (
           <div className="toolbar-field toolbar-field-filter" key={filter.key}>
             <label htmlFor={`master-filter-${filter.key}`}>{filter.label}</label>
-            <select
-              id={`master-filter-${filter.key}`}
-              value={filter.value}
-              onChange={(event) => filter.onChange(event.target.value)}
-            >
-              {filter.options.map((option) => (
-                <option key={option.value || 'all'} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
+            {filter.searchable ? (
+              <SearchableSelect
+                value={filter.value}
+                onChange={(value) => filter.onChange(value)}
+                options={filter.options.filter((option) => option.value !== '')}
+                placeholder={filter.options.find((option) => option.value === '')?.label || 'All'}
+                searchPlaceholder={`Search ${String(filter.label).toLowerCase()}...`}
+                allowEmpty
+              />
+            ) : (
+              <select
+                id={`master-filter-${filter.key}`}
+                value={filter.value}
+                onChange={(event) => filter.onChange(event.target.value)}
+              >
+                {filter.options.map((option) => (
+                  <option key={option.value || 'all'} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
         ))}
 
