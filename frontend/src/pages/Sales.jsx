@@ -107,7 +107,22 @@ const emptyInvoiceForm = () => ({
   discount_amount: '0',
   tax_amount: '0',
   items: [{ product_id: '', quantity: '1', unit_price: '0', discount_percent: '0', price_level_id: '' }],
+  ...emptyCashDown(),
 });
+
+// Paid amount entered on a NEW invoice ("cash down"); blank/0 = credit.
+// Saved with the invoice as one receipt - see SalesController.createInvoice.
+// Any user who can create invoices may enter it; paying a credit invoice
+// later (Record Payment) still needs the payment permission.
+function emptyCashDown() {
+  return { paid_amount: '', payment_method_id: '', payment_account_id: '', payment_reference: '' };
+}
+
+// Net amount of the invoice form, same formula as the form's summary.
+const invoiceFormNet = (values) => {
+  const subtotal = (values.items || []).reduce((sum, item) => sum + (Number(item.quantity || 0) * Number(item.unit_price || 0) * (1 - Number(item.discount_percent || 0) / 100)), 0);
+  return Math.round((subtotal - Number(values.discount_amount || 0) + Number(values.tax_amount || 0)) * 100) / 100;
+};
 
 const emptyReturnForm = () => ({
   return_number: '',
@@ -624,7 +639,14 @@ const Sales = ({ token, onLogout, embedded = false, defaultTab = 'orders', hasPe
   }, [token]);
 
   const tripFormValues = (trip) => (trip
-    ? { route_trip_id: String(trip.id), warehouse_id: String(trip.warehouse_id), ...(trip.salesperson_id ? { salesperson_id: String(trip.salesperson_id) } : {}) }
+    ? {
+      route_trip_id: String(trip.id),
+      warehouse_id: String(trip.warehouse_id),
+      ...(trip.salesperson_id ? { salesperson_id: String(trip.salesperson_id) } : {}),
+      // Cash taken on the trip goes into the vehicle's cash bag, which is
+      // what trip settlement counts.
+      ...(trip.cash_account_id ? { payment_account_id: String(trip.cash_account_id) } : {}),
+    }
     : { route_trip_id: '' });
 
   const loadOrders = async () => {
@@ -721,6 +743,26 @@ const Sales = ({ token, onLogout, embedded = false, defaultTab = 'orders', hasPe
     fetchOpenTrips(token).then(setOpenTrips).catch(() => {});
   };
 
+  // New invoice: load payment methods/accounts for the Paid Amount section
+  // and preselect the cash method + a cash account (the user can change them;
+  // a route trip preselects the vehicle's cash bag instead - tripFormValues).
+  const isNewInvoiceForm = formOpen && formType === 'invoices' && formMode === 'create';
+  useEffect(() => {
+    if (isNewInvoiceForm && paymentMethods.length === 0) loadPaymentLookups();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isNewInvoiceForm]);
+  useEffect(() => {
+    if (!isNewInvoiceForm || paymentMethods.length === 0) return;
+    const active = paymentMethods.filter((method) => method.is_active !== false && method.code !== 'SUPPLIER_DEPOSIT');
+    const cashMethod = active.find((method) => method.affects_cash_drawer) || active.find((method) => String(method.code || '').toUpperCase() === 'CASH') || active[0];
+    const cashAccount = accounts.find((account) => /cash|ငွေသား/i.test(`${account.account_type || ''} ${account.name || ''}`)) || accounts[0];
+    setFormValues((previous) => ({
+      ...previous,
+      payment_method_id: previous.payment_method_id || (cashMethod ? String(cashMethod.id) : ''),
+      payment_account_id: previous.payment_account_id || (cashAccount ? String(cashAccount.id) : ''),
+    }));
+  }, [isNewInvoiceForm, paymentMethods, accounts]);
+
   const updateItem = (index, key, value) => {
     const nextItems = [...formValues.items];
     nextItems[index] = { ...nextItems[index], [key]: value };
@@ -807,6 +849,13 @@ const Sales = ({ token, onLogout, embedded = false, defaultTab = 'orders', hasPe
         if (!item.quantity || Number(item.quantity) <= 0) nextErrors[`item-quantity-${index}`] = 'Quantity must be greater than 0.';
         if (!item.unit_price || Number(item.unit_price) <= 0) nextErrors[`item-price-${index}`] = 'Price must be greater than 0.';
       });
+      if (formMode === 'create') {
+        const paid = Number(formValues.paid_amount || 0);
+        const net = invoiceFormNet(formValues);
+        if (!Number.isFinite(paid) || paid < 0) nextErrors.paid_amount = 'Paid amount cannot be negative.';
+        else if (paid > net + 0.01) nextErrors.paid_amount = `Paid amount cannot be more than the net amount (${formatNumber(net)}).`;
+        if (paid > 0 && !formValues.payment_method_id) nextErrors.payment_method_id = 'Choose how it was paid.';
+      }
     }
     if (formValues.needs_delivery && !formValues.route_trip_id && !String(formValues.delivery_address || '').trim()) {
       nextErrors.delivery_address = 'Delivery address is required when "Needs delivery" is ticked.';
@@ -842,8 +891,9 @@ const Sales = ({ token, onLogout, embedded = false, defaultTab = 'orders', hasPe
     setSuccess('');
     setError('');
     try {
+      const { paid_amount: paidAmount, payment_method_id: paymentMethodId, payment_account_id: paymentAccountId, payment_reference: paymentReference, ...formRest } = formValues;
       const payload = {
-        ...formValues,
+        ...formRest,
         customer_id: Number(formValues.customer_id),
         // Sold from a van/motorcycle on a route trip = handed over on the spot.
         needs_delivery: Boolean(formValues.needs_delivery) && !formValues.route_trip_id,
@@ -876,8 +926,18 @@ const Sales = ({ token, onLogout, embedded = false, defaultTab = 'orders', hasPe
           payload.invoice_date = formValues.invoice_date || new Date().toISOString().slice(0, 10);
           payload.discount_amount = Number(formValues.discount_amount || 0);
           payload.tax_amount = Number(formValues.tax_amount || 0);
-          await createSalesInvoice(token, payload);
-          setSuccess('Sales invoice created.');
+          const paid = Number(paidAmount || 0);
+          if (paid > 0) {
+            payload.payment = {
+              amount: paid,
+              payment_method_id: Number(paymentMethodId),
+              account_id: paymentAccountId ? Number(paymentAccountId) : undefined,
+              reference_no: paymentReference || undefined,
+            };
+          }
+          const created = await createSalesInvoice(token, payload);
+          const statusText = { paid: ' Paid in full.', partial: ' Partly paid.' }[created?.payment_status] || '';
+          setSuccess(`Sales invoice created.${statusText}`);
         }
         await loadInvoices();
       }
@@ -1134,6 +1194,10 @@ const Sales = ({ token, onLogout, embedded = false, defaultTab = 'orders', hasPe
         { label: 'Discount', value: data.discount_amount },
         ...(!isOrder ? [{ label: 'Tax', value: data.tax_amount }] : []),
         { label: 'Net Amount', value: data.net_amount, emphasize: true },
+        ...(!isOrder ? [
+          { label: 'Paid', value: data.total_paid || 0 },
+          { label: 'Balance', value: Math.max(0, Number(data.net_amount || 0) - Number(data.total_paid || 0)) },
+        ] : []),
       ];
 
       const opened = openPrintDocument({
@@ -1364,6 +1428,66 @@ const Sales = ({ token, onLogout, embedded = false, defaultTab = 'orders', hasPe
     const tax = Number(formValues.tax_amount || 0);
 
     const setFormField = (key, value) => setFormValues((previous) => ({ ...previous, [key]: value }));
+
+    // Paid amount (cash down or credit) - new invoices, including route-trip sales.
+    const showCashDown = !isOrder && formMode === 'create';
+    const formNet = invoiceFormNet(formValues);
+    const paidNow = Number(formValues.paid_amount || 0);
+    const cashDownSection = showCashDown ? (
+      <>
+        <div className="procurement-summary-row procurement-summary-edit">
+          <span>Paid Amount</span>
+          <div className="summary-input-group">
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              className="summary-input"
+              value={formValues.paid_amount || ''}
+              onChange={(e) => setFormField('paid_amount', e.target.value)}
+              placeholder="0 = credit"
+            />
+            <button type="button" className="master-button master-button-secondary" onClick={() => setFormField('paid_amount', String(formNet))} disabled={formNet <= 0}>
+              Full
+            </button>
+          </div>
+        </div>
+        {formErrors.paid_amount ? <div className="field-error">{formErrors.paid_amount}</div> : null}
+        <div className="procurement-summary-row">
+          <span>{paidNow > 0 ? 'Balance' : 'Balance (credit)'}</span>
+          <strong>{formatNumber(Math.max(0, formNet - paidNow))}</strong>
+        </div>
+      </>
+    ) : null;
+    const cashDownDetails = showCashDown && paidNow > 0 ? (
+      <div className="form-grid">
+        <div className="form-field">
+          <label>Paid by *</label>
+          <SearchableSelect
+            value={formValues.payment_method_id}
+            onChange={(value) => setFormField('payment_method_id', value)}
+            options={paymentMethods.filter((method) => method.is_active !== false && method.code !== 'SUPPLIER_DEPOSIT').map((method) => ({ value: String(method.id), label: method.name }))}
+            placeholder="Select method"
+          />
+          {formErrors.payment_method_id ? <div className="field-error">{formErrors.payment_method_id}</div> : null}
+        </div>
+        <div className="form-field">
+          <label>Into account</label>
+          <SearchableSelect
+            value={formValues.payment_account_id}
+            onChange={(value) => setFormField('payment_account_id', value)}
+            options={accounts.map((account) => ({ value: String(account.id), label: account.name }))}
+            placeholder="Select account"
+            allowEmpty
+          />
+          {formValues.route_trip_id ? <span className="field-hint">Cash on a trip goes into the vehicle's cash bag, counted at settlement.</span> : null}
+        </div>
+        <div className="form-field">
+          <label>Reference No.</label>
+          <input type="text" value={formValues.payment_reference || ''} onChange={(e) => setFormField('payment_reference', e.target.value)} placeholder="e.g. KPay transaction no." />
+        </div>
+      </div>
+    ) : null;
 
     const customerContact = (customerId) => {
       const customer = customers.find((c) => String(c.id) === String(customerId));
@@ -1640,7 +1764,9 @@ const Sales = ({ token, onLogout, embedded = false, defaultTab = 'orders', hasPe
               <span>Net Amount</span>
               <strong>{formatNumber(isOrder ? summaryTotal : summaryTotal - discount + tax)}</strong>
             </div>
+            {cashDownSection}
           </div>
+          {cashDownDetails}
         </div>
       </MasterModal>
       {quickCustomerOpen ? (

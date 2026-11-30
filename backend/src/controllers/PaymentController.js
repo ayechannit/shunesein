@@ -9,6 +9,153 @@ const TRANSACTION_TABLES = {
   sale: 'sales_invoices',
 };
 
+// Records one receipt/payment against a sales invoice or purchase voucher,
+// inside the caller's transaction: overpayment check, payment row, payment
+// status, account balance, customer/supplier balance, journal entry, audit.
+// Used by POST /payments (Record Payment) and by createInvoice for a sale
+// paid on the spot ("Cash down"), so both create identical receipts.
+const recordPayment = async (client, {
+  transaction_type, transaction_id, payment_date, payment_method_id, amount,
+  reference_no, bank_name, note, account_id, deposit_id, created_by,
+}) => {
+  const table = TRANSACTION_TABLES[transaction_type];
+  if (!table) throw new HttpError(400, 'transaction_type must be "purchase" or "sale"');
+  if (!transaction_id) throw new HttpError(400, 'transaction_id is required');
+  const numericAmount = Number(amount);
+  if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
+    throw new HttpError(400, 'Payment amount must be a positive number');
+  }
+  // A deposit can only reduce what we owe a supplier - there's no
+  // equivalent concept on the sales side here.
+  if (deposit_id && transaction_type !== 'purchase') {
+    throw new HttpError(400, 'A supplier deposit can only be applied to a purchase payment');
+  }
+  // When funded from a deposit, the payment method is fixed to the
+  // system 'Supplier Deposit' method below - the caller doesn't choose one.
+  if (!deposit_id && !payment_method_id) {
+    throw new HttpError(400, 'Payment method is required');
+  }
+
+  // Lock the row so two concurrent payments can't both pass the overpayment check
+  const txResult = await client.query(`SELECT * FROM ${table} WHERE id = $1 FOR UPDATE`, [transaction_id]);
+  if (txResult.rows.length === 0) {
+    throw new HttpError(404, transaction_type === 'purchase' ? 'Purchase voucher not found' : 'Sales invoice not found');
+  }
+  const transaction = txResult.rows[0];
+
+  const paidResult = await client.query(
+    `SELECT COALESCE(SUM(amount), 0) as total_paid FROM payments WHERE transaction_type = $1 AND transaction_id = $2`,
+    [transaction_type, transaction_id]
+  );
+  const alreadyPaid = Number(paidResult.rows[0].total_paid);
+  const netAmount = Number(transaction.net_amount);
+  const remaining = Math.round((netAmount - alreadyPaid) * 100) / 100;
+  const documentLabel = transaction_type === 'purchase' ? 'voucher' : 'invoice';
+
+  if (remaining <= 0) {
+    throw new HttpError(400, `This ${documentLabel} is already fully paid.`);
+  }
+  if (numericAmount > remaining + 0.01) {
+    throw new HttpError(400, `Payment exceeds outstanding balance. Remaining balance is ${remaining.toFixed(2)}.`);
+  }
+
+  // Optionally reduce a supplier deposit instead of moving cash - see
+  // migration 026_add_supplier_deposits.sql. Resolve the deposit's
+  // fixed method/account here so the caller can't pass a mismatched
+  // payment_method_id/account_id for a deposit-funded payment.
+  let resolvedPaymentMethodId = payment_method_id || null;
+  let resolvedAccountId = account_id || null;
+
+  if (deposit_id) {
+    const depositResult = await client.query('SELECT * FROM supplier_deposits WHERE id = $1 FOR UPDATE', [deposit_id]);
+    if (depositResult.rows.length === 0) {
+      throw new HttpError(404, 'Supplier deposit not found');
+    }
+    const deposit = depositResult.rows[0];
+    if (deposit.supplier_id !== transaction.supplier_id) {
+      throw new HttpError(400, 'This deposit belongs to a different supplier');
+    }
+    const depositUsedResult = await client.query(
+      `SELECT COALESCE(SUM(amount), 0) as total_used FROM payments WHERE deposit_id = $1`,
+      [deposit_id]
+    );
+    const depositAvailable = Math.round((Number(deposit.amount) - Number(depositUsedResult.rows[0].total_used)) * 100) / 100;
+    if (numericAmount > depositAvailable + 0.01) {
+      throw new HttpError(400, `Payment exceeds available deposit balance. Available: ${depositAvailable.toFixed(2)}.`);
+    }
+    const methodResult = await client.query(`SELECT id FROM payment_methods WHERE code = 'SUPPLIER_DEPOSIT'`);
+    if (methodResult.rows.length === 0) {
+      throw new HttpError(500, 'Supplier Deposit payment method is not set up - run pending database migrations.');
+    }
+    resolvedPaymentMethodId = methodResult.rows[0].id;
+    resolvedAccountId = null; // no cash/bank movement - funded from the deposit instead
+  }
+
+  const paymentQuery = `
+    INSERT INTO payments (
+      transaction_type, transaction_id, payment_date, payment_method_id,
+      amount, reference_no, bank_name, note, account_id, created_by, deposit_id
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+    RETURNING *
+  `;
+  const pResult = await client.query(paymentQuery, [
+    transaction_type, transaction_id, payment_date, resolvedPaymentMethodId,
+    numericAmount, reference_no, bank_name, note, resolvedAccountId, created_by, deposit_id || null,
+  ]);
+  const payment = pResult.rows[0];
+
+  // payment_status must be judged against net_amount (total - discount + tax),
+  // not total_amount, otherwise discounts/tax on the voucher throw the status off.
+  const newPaidTotal = alreadyPaid + numericAmount;
+  const newStatus = newPaidTotal >= netAmount - 0.01 ? 'paid' : 'partial';
+  await client.query(`UPDATE ${table} SET payment_status = $1 WHERE id = $2`, [newStatus, transaction_id]);
+
+  if (resolvedAccountId) {
+    const adjustment = transaction_type === 'purchase' ? -numericAmount : numericAmount;
+    await client.query('UPDATE accounts SET balance = balance + $1 WHERE id = $2', [adjustment, resolvedAccountId]);
+  }
+
+  // Paying a supplier reduces what we owe them; a customer paying an invoice
+  // reduces what they owe us. This holds whether the payment was funded by
+  // cash/bank or drawn from a deposit - either way, less is now owed.
+  if (transaction_type === 'purchase' && transaction.supplier_id) {
+    await client.query('UPDATE suppliers SET outstanding_balance = outstanding_balance - $1 WHERE id = $2', [numericAmount, transaction.supplier_id]);
+  }
+  if (transaction_type === 'sale' && transaction.customer_id) {
+    await client.query('UPDATE customers SET outstanding_balance = outstanding_balance - $1 WHERE id = $2', [numericAmount, transaction.customer_id]);
+  }
+
+  // General Ledger: a customer receipt moves cash in and clears AR; a
+  // supplier payment moves cash out (or draws down the Advance to
+  // Suppliers asset, if deposit-funded) and clears AP. Posted against
+  // the single Cash & Bank system account regardless of which specific
+  // cash/bank account this payment used - see migration 011 for why.
+  await postJournalEntry(client, {
+    date: payment.payment_date,
+    referenceType: 'payment',
+    referenceId: payment.id,
+    description: transaction_type === 'purchase'
+      ? `Payment to supplier (voucher #${transaction_id})${deposit_id ? ` from deposit #${deposit_id}` : ''}`
+      : `Payment from customer (invoice #${transaction_id})`,
+    createdBy: created_by,
+    lines: transaction_type === 'purchase'
+      ? [
+          { code: ACCOUNT_CODES.ACCOUNTS_PAYABLE, debit: numericAmount },
+          deposit_id
+            ? { code: ACCOUNT_CODES.SUPPLIER_DEPOSITS, credit: numericAmount }
+            : { code: ACCOUNT_CODES.CASH_AND_BANK, credit: numericAmount },
+        ]
+      : [
+          { code: ACCOUNT_CODES.CASH_AND_BANK, debit: numericAmount },
+          { code: ACCOUNT_CODES.ACCOUNTS_RECEIVABLE, credit: numericAmount },
+        ],
+  });
+
+  await logAction(created_by, 'CREATE', 'payments', payment.id, null, payment, client);
+
+  return { payment, remainingBalance: Math.round((remaining - numericAmount) * 100) / 100, status: newStatus };
+};
+
 class PaymentController {
   // List Payments (optionally scoped to one voucher/invoice via transaction_type + transaction_id)
   getAll = async (req, res) => {
@@ -68,167 +215,8 @@ class PaymentController {
   // payment_status, the paying account's balance, and (for purchases) the supplier's
   // outstanding_balance consistent in one transaction.
   create = async (req, res) => {
-    const {
-      transaction_type,
-      transaction_id,
-      payment_date,
-      payment_method_id,
-      amount,
-      reference_no,
-      bank_name,
-      note,
-      account_id,
-      deposit_id,
-    } = req.body;
-    const created_by = req.user.id;
-
-    const table = TRANSACTION_TABLES[transaction_type];
-    if (!table) {
-      return res.status(400).json({ message: 'transaction_type must be "purchase" or "sale"' });
-    }
-
-    if (!transaction_id) {
-      return res.status(400).json({ message: 'transaction_id is required' });
-    }
-
-    const numericAmount = Number(amount);
-    if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
-      return res.status(400).json({ message: 'Payment amount must be a positive number' });
-    }
-
-    // A deposit can only reduce what we owe a supplier - there's no
-    // equivalent concept on the sales side here.
-    if (deposit_id && transaction_type !== 'purchase') {
-      return res.status(400).json({ message: 'A supplier deposit can only be applied to a purchase payment' });
-    }
-
-    // When funded from a deposit, the payment method is fixed to the
-    // system 'Supplier Deposit' method below - the caller doesn't choose one.
-    if (!deposit_id && !payment_method_id) {
-      return res.status(400).json({ message: 'Payment method is required' });
-    }
-
     try {
-      const result = await db.withTransaction(async (client) => {
-        // Lock the row so two concurrent payments can't both pass the overpayment check
-        const txResult = await client.query(`SELECT * FROM ${table} WHERE id = $1 FOR UPDATE`, [transaction_id]);
-        if (txResult.rows.length === 0) {
-          throw new HttpError(404, transaction_type === 'purchase' ? 'Purchase voucher not found' : 'Sales invoice not found');
-        }
-        const transaction = txResult.rows[0];
-
-        const paidResult = await client.query(
-          `SELECT COALESCE(SUM(amount), 0) as total_paid FROM payments WHERE transaction_type = $1 AND transaction_id = $2`,
-          [transaction_type, transaction_id]
-        );
-        const alreadyPaid = Number(paidResult.rows[0].total_paid);
-        const netAmount = Number(transaction.net_amount);
-        const remaining = Math.round((netAmount - alreadyPaid) * 100) / 100;
-        const documentLabel = transaction_type === 'purchase' ? 'voucher' : 'invoice';
-
-        if (remaining <= 0) {
-          throw new HttpError(400, `This ${documentLabel} is already fully paid.`);
-        }
-        if (numericAmount > remaining + 0.01) {
-          throw new HttpError(400, `Payment exceeds outstanding balance. Remaining balance is ${remaining.toFixed(2)}.`);
-        }
-
-        // Optionally reduce a supplier deposit instead of moving cash - see
-        // migration 026_add_supplier_deposits.sql. Resolve the deposit's
-        // fixed method/account here so the caller can't pass a mismatched
-        // payment_method_id/account_id for a deposit-funded payment.
-        let resolvedPaymentMethodId = payment_method_id || null;
-        let resolvedAccountId = account_id || null;
-
-        if (deposit_id) {
-          const depositResult = await client.query('SELECT * FROM supplier_deposits WHERE id = $1 FOR UPDATE', [deposit_id]);
-          if (depositResult.rows.length === 0) {
-            throw new HttpError(404, 'Supplier deposit not found');
-          }
-          const deposit = depositResult.rows[0];
-          if (deposit.supplier_id !== transaction.supplier_id) {
-            throw new HttpError(400, 'This deposit belongs to a different supplier');
-          }
-          const depositUsedResult = await client.query(
-            `SELECT COALESCE(SUM(amount), 0) as total_used FROM payments WHERE deposit_id = $1`,
-            [deposit_id]
-          );
-          const depositAvailable = Math.round((Number(deposit.amount) - Number(depositUsedResult.rows[0].total_used)) * 100) / 100;
-          if (numericAmount > depositAvailable + 0.01) {
-            throw new HttpError(400, `Payment exceeds available deposit balance. Available: ${depositAvailable.toFixed(2)}.`);
-          }
-          const methodResult = await client.query(`SELECT id FROM payment_methods WHERE code = 'SUPPLIER_DEPOSIT'`);
-          if (methodResult.rows.length === 0) {
-            throw new HttpError(500, 'Supplier Deposit payment method is not set up - run pending database migrations.');
-          }
-          resolvedPaymentMethodId = methodResult.rows[0].id;
-          resolvedAccountId = null; // no cash/bank movement - funded from the deposit instead
-        }
-
-        const paymentQuery = `
-          INSERT INTO payments (
-            transaction_type, transaction_id, payment_date, payment_method_id,
-            amount, reference_no, bank_name, note, account_id, created_by, deposit_id
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-          RETURNING *
-        `;
-        const pResult = await client.query(paymentQuery, [
-          transaction_type, transaction_id, payment_date, resolvedPaymentMethodId,
-          numericAmount, reference_no, bank_name, note, resolvedAccountId, created_by, deposit_id || null,
-        ]);
-        const payment = pResult.rows[0];
-
-        // payment_status must be judged against net_amount (total - discount + tax),
-        // not total_amount, otherwise discounts/tax on the voucher throw the status off.
-        const newPaidTotal = alreadyPaid + numericAmount;
-        const newStatus = newPaidTotal >= netAmount - 0.01 ? 'paid' : 'partial';
-        await client.query(`UPDATE ${table} SET payment_status = $1 WHERE id = $2`, [newStatus, transaction_id]);
-
-        if (resolvedAccountId) {
-          const adjustment = transaction_type === 'purchase' ? -numericAmount : numericAmount;
-          await client.query('UPDATE accounts SET balance = balance + $1 WHERE id = $2', [adjustment, resolvedAccountId]);
-        }
-
-        // Paying a supplier reduces what we owe them; a customer paying an invoice
-        // reduces what they owe us. This holds whether the payment was funded by
-        // cash/bank or drawn from a deposit - either way, less is now owed.
-        if (transaction_type === 'purchase' && transaction.supplier_id) {
-          await client.query('UPDATE suppliers SET outstanding_balance = outstanding_balance - $1 WHERE id = $2', [numericAmount, transaction.supplier_id]);
-        }
-        if (transaction_type === 'sale' && transaction.customer_id) {
-          await client.query('UPDATE customers SET outstanding_balance = outstanding_balance - $1 WHERE id = $2', [numericAmount, transaction.customer_id]);
-        }
-
-        // General Ledger: a customer receipt moves cash in and clears AR; a
-        // supplier payment moves cash out (or draws down the Advance to
-        // Suppliers asset, if deposit-funded) and clears AP. Posted against
-        // the single Cash & Bank system account regardless of which specific
-        // cash/bank account this payment used - see migration 011 for why.
-        await postJournalEntry(client, {
-          date: payment.payment_date,
-          referenceType: 'payment',
-          referenceId: payment.id,
-          description: transaction_type === 'purchase'
-            ? `Payment to supplier (voucher #${transaction_id})${deposit_id ? ` from deposit #${deposit_id}` : ''}`
-            : `Payment from customer (invoice #${transaction_id})`,
-          createdBy: created_by,
-          lines: transaction_type === 'purchase'
-            ? [
-                { code: ACCOUNT_CODES.ACCOUNTS_PAYABLE, debit: numericAmount },
-                deposit_id
-                  ? { code: ACCOUNT_CODES.SUPPLIER_DEPOSITS, credit: numericAmount }
-                  : { code: ACCOUNT_CODES.CASH_AND_BANK, credit: numericAmount },
-              ]
-            : [
-                { code: ACCOUNT_CODES.CASH_AND_BANK, debit: numericAmount },
-                { code: ACCOUNT_CODES.ACCOUNTS_RECEIVABLE, credit: numericAmount },
-              ],
-        });
-
-        await logAction(created_by, 'CREATE', 'payments', payment.id, null, payment, client);
-
-        return { payment, remainingBalance: Math.round((remaining - numericAmount) * 100) / 100, status: newStatus };
-      });
+      const result = await db.withTransaction((client) => recordPayment(client, { ...req.body, created_by: req.user.id }));
 
       res.status(201).json({
         message: 'Payment recorded successfully',
@@ -464,3 +452,4 @@ class PaymentController {
 }
 
 module.exports = new PaymentController();
+module.exports.recordPayment = recordPayment;

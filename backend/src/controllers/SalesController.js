@@ -5,6 +5,7 @@ const { postJournalEntry, reverseJournalEntries, ACCOUNT_CODES } = require('../u
 const HttpError = require('../utils/HttpError');
 const { roleHasPermission } = require('../middleware/auth');
 const { MANAGE_SALES_INVOICES_EDIT_PAID, MANAGE_SALES_INVOICES_DELETE_PAID } = require('../utils/permissions');
+const { recordPayment } = require('./PaymentController');
 
 // "Needs delivery" + where to deliver, shared by sale orders and invoices.
 // The form pre-fills address/phone from the customer, but they are stored
@@ -355,7 +356,8 @@ class SalesController {
     try {
       const { id } = req.params;
       const invoiceQuery = `
-        SELECT si.*, c.name as customer_name, w.name as warehouse_name, u.full_name as created_by_name, sp.full_name as salesperson_name
+        SELECT si.*, c.name as customer_name, w.name as warehouse_name, u.full_name as created_by_name, sp.full_name as salesperson_name,
+               COALESCE((SELECT SUM(amount) FROM payments WHERE transaction_type = 'sale' AND transaction_id = si.id), 0) as total_paid
         FROM sales_invoices si
         LEFT JOIN customers c ON si.customer_id = c.id
         LEFT JOIN warehouses w ON si.warehouse_id = w.id
@@ -701,6 +703,15 @@ class SalesController {
     const delivery = readDeliveryFields(req.body);
     if (delivery.error) return res.status(400).json({ error: delivery.error });
 
+    // "Cash down": an optional amount paid on the spot, saved together with
+    // the invoice (same receipt as Record Payment - see recordPayment). Any
+    // user who can create invoices may enter it (client decision 2026-11-30);
+    // paying a credit invoice LATER still needs manage_payments (POST
+    // /payments). Route-trip sales too: with no account chosen the money goes
+    // into the vehicle's cash bag, which is exactly what trip settlement
+    // expects (paid_to_bag); another account shows there as paid_elsewhere.
+    const cashDown = req.body.payment && Number(req.body.payment.amount) > 0 ? req.body.payment : null;
+
     try {
       const invoice = await db.withTransaction(async (client) => {
         if (route_trip_id) {
@@ -788,10 +799,36 @@ class SalesController {
         });
 
         await logAction(req.user.id, 'CREATE', 'sales_invoices', invoiceRecord.id, null, invoiceRecord, client);
-        return invoiceRecord;
+
+        let paymentStatus = invoiceRecord.payment_status;
+        if (cashDown) {
+          let cashDownAccountId = cashDown.account_id ? Number(cashDown.account_id) : null;
+          if (!cashDownAccountId && route_trip_id) {
+            const bag = await client.query(
+              'SELECT v.cash_account_id FROM route_trips rt JOIN vehicles v ON v.id = rt.vehicle_id WHERE rt.id = $1',
+              [route_trip_id]
+            );
+            cashDownAccountId = bag.rows[0]?.cash_account_id ?? null;
+          }
+          const paid = await recordPayment(client, {
+            transaction_type: 'sale',
+            transaction_id: invoiceRecord.id,
+            // The invoice's own civil date string, not a JS Date round trip.
+            payment_date: invoice_date,
+            payment_method_id: cashDown.payment_method_id ? Number(cashDown.payment_method_id) : null,
+            amount: Number(cashDown.amount),
+            reference_no: cashDown.reference_no || null,
+            bank_name: cashDown.bank_name || null,
+            note: cashDown.note || `Paid with invoice ${invoiceRecord.invoice_number}`,
+            account_id: cashDownAccountId,
+            created_by: req.user.id,
+          });
+          paymentStatus = paid.status;
+        }
+        return { ...invoiceRecord, payment_status: paymentStatus };
       });
 
-      res.status(201).json({ id: invoice.id, message: 'Sales Invoice created successfully' });
+      res.status(201).json({ id: invoice.id, payment_status: invoice.payment_status, message: 'Sales Invoice created successfully' });
     } catch (error) {
       if (error instanceof HttpError) {
         return res.status(error.statusCode).json({ error: error.message });
