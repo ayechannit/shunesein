@@ -38,6 +38,7 @@ const createMasterRouter = (controller, writePermission, options = {}) => {
 
   router.get('/', controller.getAll);
   router.get('/export', controller.exportCSV);
+  router.get('/sample', controller.sampleCSV);
   router.get('/:id', controller.getOne);
 
   if (options.readOnly) {

@@ -2,6 +2,8 @@ const db = require('../config/db');
 const { Parser } = require('json2csv');
 const csv = require('csv-parser');
 const fs = require('fs');
+const { Readable } = require('stream');
+const { CsvEncodingError, decodeCsvBuffer, detectSeparator, withBom } = require('../utils/csvText');
 const logAction = require('../utils/auditLogger');
 const { calculateSellingPrice } = require('../utils/pricing');
 
@@ -63,6 +65,46 @@ const importZeroDefaultColumns = {
 // even though the column itself is nullable at the DB level.
 const requiredColumnsByTable = {
   products: ['product_code', 'barcode'],
+};
+
+// Columns left out of the downloadable sample CSV: system-managed values a
+// user should never type in when adding new records by import.
+const sampleExcludedColumns = ['id', 'created_at', 'updated_at', 'last_login', 'password_hash'];
+const sampleExcludedColumnsByTable = {
+  // Recomputed from cost_price / markup on import, so typing it does nothing.
+  products: ['selling_price'],
+};
+
+// One example row per table for the sample CSV - Burmese text on purpose, so
+// the user can see the file keeps Myanmar Unicode intact in Excel.
+const sampleRows = {
+  categories: { name: 'မုန့်မျိုးစုံ', description: 'မုန့်အမျိုးအစားများ' },
+  products: {
+    product_code: 'P-0001', barcode: '8850000000001', name: 'ကြက်ဥမုန့်', group_name: 'မုန့်', unit: 'ထုပ်',
+    contains: '၁၀ ခု ပါ', cost_price: '1000', markup_type: 'fixed', markup_value: '200', min_stock_level: '10', status: 'active',
+  },
+  suppliers: {
+    name: 'ရွှေမြန်မာ ကုန်သွယ်ရေး', contact_person: 'ဦးအောင်', phone: '09123456789', email: '',
+    address: 'ရန်ကုန်မြို့', outstanding_balance: '0',
+  },
+  customers: {
+    name: 'မေမေ ကုန်စုံဆိုင်', customer_type: 'Retail', contact_person: 'ဒေါ်မြ', phone: '09987654321', email: '',
+    address: 'မန္တလေးမြို့', credit_limit: '0', outstanding_balance: '0',
+  },
+  warehouses: { name: 'ပင်မ ဂိုဒေါင်', location: 'ရန်ကုန်', warehouse_type: 'Finished goods' },
+  accounts: { name: 'ငွေသား', account_type: 'cash', account_number: '', bank_name: '', balance: '0' },
+  payment_methods: { code: 'KPAY', name: 'KBZ Pay', description: 'မိုဘိုင်း ငွေပေးချေမှု', is_active: 'true', affects_cash_drawer: 'false' },
+  price_levels: { name: 'လက်ကား', description: 'လက်ကားဈေး' },
+  income_expense_categories: { name: 'ဆိုင်ခန်းငှားခ', type: 'expense', description: 'လစဉ် ဆိုင်ခန်းငှားခ' },
+  roles: { name: 'Cashier', description: 'ငွေကိုင်' },
+  users: { username: 'newuser', full_name: 'မောင်မောင်', status: 'active' },
+};
+
+// Foreign-key columns in the sample get the first existing id of the table
+// they point at, so the example row imports cleanly as-is.
+const sampleForeignKeys = {
+  products: { category_id: 'categories', product_type_id: 'product_types' },
+  users: { role_id: 'roles' },
 };
 
 /**
@@ -356,12 +398,14 @@ class MasterDataController {
       const exportColumns = allowedColumns.filter((column) => !excludedColumns.includes(column));
       const selectClause = MasterDataController.buildSelectClause(this.tableName, exportColumns);
       const result = await db.query(`SELECT ${selectClause} FROM ${quoteIdentifier(this.tableName)}`);
-      const json2csvParser = new Parser();
+      // Pass fields explicitly so an empty table still exports its header row.
+      const json2csvParser = new Parser({ fields: exportColumns });
       const csvData = json2csvParser.parse(result.rows);
 
-      res.header('Content-Type', 'text/csv');
+      // UTF-8 BOM so Excel reads Burmese text as UTF-8 instead of mojibake.
+      res.header('Content-Type', 'text/csv; charset=utf-8');
       res.attachment(`${this.tableName}_export_${Date.now()}.csv`);
-      return res.send(csvData);
+      return res.send(withBom(csvData));
     } catch (error) {
       res.status(500).json({ error: error.message });
     }
@@ -374,10 +418,24 @@ class MasterDataController {
   importCSV = async (req, res) => {
     if (!req.file) return res.status(400).json({ message: 'No file uploaded' });
 
+    // Decode by hand (BOM / UTF-16 / strict UTF-8) - see utils/csvText.js.
+    let text;
+    try {
+      text = decodeCsvBuffer(fs.readFileSync(req.file.path));
+    } catch (error) {
+      fs.unlink(req.file.path, () => {});
+      const status = error instanceof CsvEncodingError ? 400 : 500;
+      return res.status(status).json({ message: error.message });
+    }
+
     const results = [];
-    fs.createReadStream(req.file.path)
-      .pipe(csv())
+    Readable.from([text])
+      .pipe(csv({ separator: detectSeparator(text), mapHeaders: ({ header }) => header.trim() }))
       .on('data', (data) => results.push(data))
+      .on('error', (error) => {
+        fs.unlink(req.file.path, () => {});
+        res.status(400).json({ message: `Could not read CSV: ${error.message}` });
+      })
       .on('end', async () => {
         try {
           if (results.length === 0) return res.status(400).json({ message: 'CSV is empty' });
@@ -442,9 +500,42 @@ class MasterDataController {
           fs.unlinkSync(req.file.path);
           res.json({ message: `Import complete: ${result.created} created, ${result.updated} updated` });
         } catch (error) {
+          fs.unlink(req.file.path, () => {});
           res.status(500).json({ error: error.message });
         }
       });
+  };
+
+  // Sample CSV: the columns an import accepts for a new record, plus one
+  // example row. UTF-8 with BOM like the export, so Burmese opens intact in Excel.
+  sampleCSV = async (req, res) => {
+    try {
+      const allowedColumns = await MasterDataController.getAllowedColumns(this.tableName);
+      const excluded = [...sampleExcludedColumns, ...(sampleExcludedColumnsByTable[this.tableName] || [])];
+      const columns = allowedColumns.filter((column) => !excluded.includes(column));
+
+      const example = { ...(sampleRows[this.tableName] || {}) };
+      const foreignKeys = sampleForeignKeys[this.tableName] || {};
+      for (const [column, refTable] of Object.entries(foreignKeys)) {
+        if (!columns.includes(column)) continue;
+        try {
+          const ref = await db.query(`SELECT MIN(${quoteIdentifier('id')}) AS id FROM ${quoteIdentifier(refTable)}`);
+          if (ref.rows[0]?.id != null) example[column] = String(ref.rows[0].id);
+        } catch (error) {
+          // Leave the cell blank if the lookup table isn't there.
+        }
+      }
+
+      const row = {};
+      columns.forEach((column) => { row[column] = example[column] ?? ''; });
+      const csvData = new Parser({ fields: columns }).parse([row]);
+
+      res.header('Content-Type', 'text/csv; charset=utf-8');
+      res.attachment(`${this.tableName}_sample.csv`);
+      return res.send(withBom(csvData));
+    } catch (error) {
+      res.status(500).json({ error: error.message });
+    }
   };
 }
 

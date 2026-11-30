@@ -900,11 +900,13 @@ const MasterDataManagement = ({ token, onLogout }) => {
     }
   };
 
-  const handleExport = async () => {
+  // Downloads a CSV the server builds (export of all rows, or the import
+  // sample). Both are UTF-8 with BOM so Burmese text opens correctly in Excel.
+  const downloadServerCsv = async (path, filename, successMessage, failMessage) => {
     updateActiveState({ error: '', success: '' });
 
     try {
-      const response = await fetch(`${activeModule.apiBase}/export`, {
+      const response = await fetch(`${activeModule.apiBase}/${path}`, {
         headers: {
           Authorization: `Bearer ${token}`,
         },
@@ -912,23 +914,37 @@ const MasterDataManagement = ({ token, onLogout }) => {
 
       if (!response.ok) {
         const payload = await response.json().catch(() => ({}));
-        throw new Error(payload.message || payload.error || 'Export failed');
+        throw new Error(payload.message || payload.error || failMessage);
       }
 
       const blob = await response.blob();
       const downloadUrl = window.URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = downloadUrl;
-      link.download = `${activeModule.key}_export.csv`;
+      link.download = filename;
       document.body.appendChild(link);
       link.click();
       link.remove();
       window.URL.revokeObjectURL(downloadUrl);
-      updateActiveState({ success: `${activeModule.label} export downloaded.` });
+      updateActiveState({ success: successMessage });
     } catch (error) {
       updateActiveState({ error: error.message });
     }
   };
+
+  const handleExport = () => downloadServerCsv(
+    'export',
+    `${activeModule.key}_export.csv`,
+    `${activeModule.label} export downloaded.`,
+    'Export failed'
+  );
+
+  const handleDownloadSample = () => downloadServerCsv(
+    'sample',
+    `${activeModule.key}_sample.csv`,
+    `${activeModule.label} sample CSV downloaded. Replace the example row with your data, then Import.`,
+    'Sample download failed'
+  );
 
   const openPermissionsDialog = async (roleRecord) => {
     setPermissionsDialog({
@@ -1368,7 +1384,10 @@ const MasterDataManagement = ({ token, onLogout }) => {
               <AppButton variant="secondary" iconLeft={<UploadIcon className="button-icon" />} onClick={() => fileInputRef.current?.click()}>
                 Import
               </AppButton>
-              <input ref={fileInputRef} type="file" accept=".csv" hidden onChange={handleImport} />
+              <input ref={fileInputRef} type="file" accept=".csv,.txt" hidden onChange={handleImport} />
+              <AppButton variant="secondary" iconLeft={<DownloadIcon className="button-icon" />} onClick={handleDownloadSample}>
+                Sample CSV
+              </AppButton>
             </>
           ) : null}
         </>
