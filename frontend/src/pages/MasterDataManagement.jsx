@@ -36,7 +36,7 @@ import Delivery from './Delivery';
 import RouteTrips from './RouteTrips';
 import Reports from './Reports';
 import AuditLog from './AuditLog';
-import { formatDateTime, detectBrowserTimezone, listTimezones } from '../utils/datetime';
+import { formatDateTime, detectBrowserTimezone, listTimezones, todayLocal } from '../utils/datetime';
 import { API_ROOT } from '../config/api';
 
 const PAGE_SIZES = [5, 10, 20, 50];
@@ -869,6 +869,26 @@ const MasterDataManagement = ({ token, onLogout }) => {
     }
   };
 
+  // Products import also sets opening stock ("stock: <warehouse>" columns), so
+  // it first asks for the opening stock date; other modules pick the file directly.
+  const [importDialog, setImportDialog] = useState({ open: false, date: '' });
+  const openingDateRef = useRef('');
+
+  const startImport = () => {
+    if (activeModuleKey === 'products') {
+      setImportDialog({ open: true, date: todayLocal() });
+      return;
+    }
+    openingDateRef.current = '';
+    fileInputRef.current?.click();
+  };
+
+  const chooseImportFile = () => {
+    openingDateRef.current = importDialog.date;
+    setImportDialog({ open: false, date: '' });
+    fileInputRef.current?.click();
+  };
+
   const handleImport = async (event) => {
     const file = event.target.files?.[0];
     if (!file) return;
@@ -876,15 +896,18 @@ const MasterDataManagement = ({ token, onLogout }) => {
     updateActiveState({ saving: true, error: '', success: '' });
 
     const formData = new FormData();
+    if (activeModuleKey === 'products' && openingDateRef.current) {
+      formData.append('opening_date', openingDateRef.current);
+    }
     formData.append('file', file);
 
     try {
-      await buildRequest(`${activeModule.apiBase}/import`, token, {
+      const response = await buildRequest(`${activeModule.apiBase}/import`, token, {
         method: 'POST',
         body: formData,
       });
 
-      updateActiveState({ saving: false, success: `${activeModule.label} imported.` });
+      updateActiveState({ saving: false, success: response?.message || `${activeModule.label} imported.` });
       await loadModuleData(activeModuleKey, { ...activeState, loading: true });
     } catch (error) {
       if (error.status === 401) {
@@ -1381,7 +1404,7 @@ const MasterDataManagement = ({ token, onLogout }) => {
           </AppButton>
           {!activeModule.noImportExport ? (
             <>
-              <AppButton variant="secondary" iconLeft={<UploadIcon className="button-icon" />} onClick={() => fileInputRef.current?.click()}>
+              <AppButton variant="secondary" iconLeft={<UploadIcon className="button-icon" />} onClick={startImport}>
                 Import
               </AppButton>
               <input ref={fileInputRef} type="file" accept=".csv,.txt" hidden onChange={handleImport} />
@@ -1831,6 +1854,41 @@ const MasterDataManagement = ({ token, onLogout }) => {
                 })}
               </div>
             )}
+          </div>
+        </MasterModal>
+      ) : null}
+
+      {importDialog.open ? (
+        <MasterModal
+          title="Import Products"
+          description="Columns named “stock: <warehouse name>” set each product's stock in that warehouse to the number in the file. Blank cells leave stock unchanged."
+          onClose={() => setImportDialog({ open: false, date: '' })}
+          footer={
+            <>
+              <button type="button" className="master-button master-button-secondary" onClick={() => setImportDialog({ open: false, date: '' })}>
+                Cancel
+              </button>
+              <button type="button" className="master-button master-button-primary" onClick={chooseImportFile} disabled={!importDialog.date}>
+                Choose CSV file
+              </button>
+            </>
+          }
+        >
+          <div className="modal-form">
+            <div className="form-grid">
+              <div className="form-field">
+                <label>Opening stock date</label>
+                <input
+                  type="date"
+                  value={importDialog.date}
+                  onChange={(e) => setImportDialog((previous) => ({ ...previous, date: e.target.value }))}
+                />
+              </div>
+            </div>
+            <p className="field-hint">
+              Each warehouse with changes gets one “Opening Stock” stock adjustment on this date (value = quantity × cost price, booked to Owner's Equity).
+              If you import an old export, stock is set back to the numbers in that file, so delete the stock columns if you only changed product details.
+            </p>
           </div>
         </MasterModal>
       ) : null}

@@ -4,6 +4,10 @@ const csv = require('csv-parser');
 const fs = require('fs');
 const { Readable } = require('stream');
 const { CsvEncodingError, decodeCsvBuffer, detectSeparator, withBom } = require('../utils/csvText');
+const HttpError = require('../utils/HttpError');
+const { roleHasPermission } = require('../middleware/auth');
+const { MANAGE_STOCK } = require('../utils/permissions');
+const openingStock = require('../utils/openingStock');
 const logAction = require('../utils/auditLogger');
 const { calculateSellingPrice } = require('../utils/pricing');
 
@@ -159,6 +163,19 @@ class MasterDataController {
     });
 
     return sanitized;
+  }
+
+  // For a product row that was not inserted because it already exists (no id
+  // in the file): find it by product code, then barcode, so its opening stock
+  // can still be set.
+  static async findExistingProductId(client, row) {
+    for (const column of ['product_code', 'barcode']) {
+      const value = row[column] === undefined ? '' : String(row[column]).trim();
+      if (value === '') continue;
+      const found = await client.query(`SELECT id FROM products WHERE ${quoteIdentifier(column)} = $1 ORDER BY id LIMIT 2`, [value]);
+      if (found.rows.length === 1) return found.rows[0].id;
+    }
+    return null;
   }
 
   static applyDerivedFields(tableName, payload = {}) {
@@ -398,9 +415,28 @@ class MasterDataController {
       const exportColumns = allowedColumns.filter((column) => !excludedColumns.includes(column));
       const selectClause = MasterDataController.buildSelectClause(this.tableName, exportColumns);
       const result = await db.query(`SELECT ${selectClause} FROM ${quoteIdentifier(this.tableName)}`);
+      let fields = exportColumns;
+      let rows = result.rows;
+      // Products also export current stock, one "stock: <warehouse>" column per
+      // warehouse, so the file can be edited and imported back (import SETS
+      // stock to these numbers - see utils/openingStock.js).
+      if (this.tableName === 'products') {
+        const warehouses = await openingStock.loadWarehouses(db);
+        const matrix = await openingStock.loadStockMatrix(db);
+        fields = [...exportColumns, ...warehouses.map(openingStock.stockColumnName)];
+        rows = result.rows.map((row) => {
+          const out = { ...row };
+          warehouses.forEach((warehouse) => {
+            const quantity = matrix[row.id]?.[warehouse.id];
+            out[openingStock.stockColumnName(warehouse)] = quantity === undefined ? '' : quantity;
+          });
+          return out;
+        });
+      }
+
       // Pass fields explicitly so an empty table still exports its header row.
-      const json2csvParser = new Parser({ fields: exportColumns });
-      const csvData = json2csvParser.parse(result.rows);
+      const json2csvParser = new Parser({ fields });
+      const csvData = json2csvParser.parse(rows);
 
       // UTF-8 BOM so Excel reads Burmese text as UTF-8 instead of mojibake.
       res.header('Content-Type', 'text/csv; charset=utf-8');
@@ -452,11 +488,28 @@ class MasterDataController {
           const protectedOnUpdate = importProtectedOnUpdateColumns[this.tableName] || [];
           const zeroDefaultColumns = importZeroDefaultColumns[this.tableName] || [];
 
+          // Products: opening stock columns ("stock: <warehouse name>").
+          let stockColumns = [];
+          let openingDate = null;
+          if (this.tableName === 'products') {
+            const warehouses = await openingStock.loadWarehouses(db);
+            stockColumns = openingStock.resolveStockColumns(Object.keys(results[0]), warehouses);
+            openingDate = openingStock.normalizeOpeningDate(req.body?.opening_date);
+            // Validate every cell up front so a bad number fails before anything is written.
+            results.forEach((row, index) => stockColumns.forEach(({ header }) => openingStock.parseQuantity(row[header], index + 2, header)));
+            const hasStockValues = results.some((row) => stockColumns.some(({ header }) => String(row[header] ?? '').trim() !== ''));
+            if (hasStockValues && !(await roleHasPermission(req.user?.role_id, MANAGE_STOCK))) {
+              throw new HttpError(403, 'This file sets opening stock, which needs the stock adjustment permission. Clear the "stock:" columns or ask an Owner to import it.');
+            }
+          }
+
           const result = await db.withTransaction(async (client) => {
             let created = 0;
             let updated = 0;
+            let skipped = 0;
+            const stockEntries = [];
 
-            for (const row of results) {
+            for (const [index, row] of results.entries()) {
               const rowHasId = hasIdColumn && row.id !== undefined && row.id !== null && String(row.id).trim() !== '';
               // Rows without an id must not include the id column at all - passing
               // an explicit NULL (instead of omitting it) bypasses the SERIAL
@@ -480,27 +533,63 @@ class MasterDataController {
               const finalColumnsClause = finalColumns.map((column) => quoteIdentifier(column)).join(', ');
               const updateColumns = finalColumns.filter((column) => column !== 'id' && !protectedOnUpdate.includes(column));
 
+              let recordId = null;
               if (rowHasId && updateColumns.length > 0) {
                 const setClause = updateColumns.map((column) => `${quoteIdentifier(column)} = EXCLUDED.${quoteIdentifier(column)}`).join(', ');
-                await client.query(
-                  `INSERT INTO ${quoteIdentifier(this.tableName)} (${finalColumnsClause}) VALUES (${finalPlaceholders}) ON CONFLICT (id) DO UPDATE SET ${setClause}`,
+                const upsert = await client.query(
+                  `INSERT INTO ${quoteIdentifier(this.tableName)} (${finalColumnsClause}) VALUES (${finalPlaceholders}) ON CONFLICT (id) DO UPDATE SET ${setClause} RETURNING ${quoteIdentifier('id')}`,
                   finalValues
                 );
+                recordId = upsert.rows[0]?.id ?? null;
                 updated += 1;
               } else {
-                const query = `INSERT INTO ${quoteIdentifier(this.tableName)} (${finalColumnsClause}) VALUES (${finalPlaceholders}) ON CONFLICT DO NOTHING`;
-                await client.query(query, finalValues);
-                created += 1;
+                const query = `INSERT INTO ${quoteIdentifier(this.tableName)} (${finalColumnsClause}) VALUES (${finalPlaceholders}) ON CONFLICT DO NOTHING RETURNING ${quoteIdentifier('id')}`;
+                const inserted = await client.query(query, finalValues);
+                if (inserted.rows.length > 0) {
+                  recordId = inserted.rows[0].id;
+                  created += 1;
+                } else {
+                  // Already exists (e.g. same product code) - nothing inserted.
+                  skipped += 1;
+                }
+              }
+
+              if (stockColumns.length > 0) {
+                const rowNumber = index + 2; // header is row 1
+                const quantities = stockColumns
+                  .map(({ header, warehouse }) => ({ warehouse, quantity: openingStock.parseQuantity(row[header], rowNumber, header) }))
+                  .filter((cell) => cell.quantity !== null);
+                if (quantities.length > 0) {
+                  if (recordId === null) recordId = await MasterDataController.findExistingProductId(client, row);
+                  if (recordId === null) {
+                    throw new HttpError(400, `Row ${rowNumber}: product could not be saved, so its opening stock can't be set.`);
+                  }
+                  quantities.forEach(({ warehouse, quantity }) => stockEntries.push({ productId: recordId, warehouseId: warehouse.id, quantity }));
+                }
               }
             }
 
-            return { created, updated };
+            const stock = stockEntries.length > 0
+              ? await openingStock.applyOpeningStock(client, { entries: stockEntries, date: openingDate, userId: req.user?.id })
+              : { adjustments: 0, changedLines: 0 };
+
+            return { created, updated, skipped, stock };
           });
 
           fs.unlinkSync(req.file.path);
-          res.json({ message: `Import complete: ${result.created} created, ${result.updated} updated` });
+          let message = `Import complete: ${result.created} created, ${result.updated} updated`;
+          if (result.skipped > 0) message += `, ${result.skipped} skipped (already exist)`;
+          if (stockColumns.length > 0) {
+            message += result.stock.changedLines > 0
+              ? `. Opening stock: ${result.stock.changedLines} stock line(s) changed in ${result.stock.adjustments} warehouse(s).`
+              : '. Opening stock: no changes.';
+          }
+          res.json({ message });
         } catch (error) {
           fs.unlink(req.file.path, () => {});
+          if (error instanceof HttpError) {
+            return res.status(error.statusCode).json({ message: error.message });
+          }
           res.status(500).json({ error: error.message });
         }
       });
@@ -528,7 +617,19 @@ class MasterDataController {
 
       const row = {};
       columns.forEach((column) => { row[column] = example[column] ?? ''; });
-      const csvData = new Parser({ fields: columns }).parse([row]);
+
+      // Products: one opening-stock column per warehouse (example qty in the first).
+      const fields = [...columns];
+      if (this.tableName === 'products') {
+        const warehouses = await openingStock.loadWarehouses(db);
+        warehouses.forEach((warehouse, index) => {
+          const header = openingStock.stockColumnName(warehouse);
+          fields.push(header);
+          row[header] = index === 0 ? '100' : '';
+        });
+      }
+
+      const csvData = new Parser({ fields }).parse([row]);
 
       res.header('Content-Type', 'text/csv; charset=utf-8');
       res.attachment(`${this.tableName}_sample.csv`);
