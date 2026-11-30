@@ -237,19 +237,6 @@ class MasterDataController {
     });
   }
 
-  // For a product row that was not inserted because it already exists (no id
-  // in the file): find it by product code, then barcode, so its opening stock
-  // can still be set.
-  static async findExistingProductId(client, row) {
-    for (const column of ['product_code', 'barcode']) {
-      const value = row[column] === undefined ? '' : String(row[column]).trim();
-      if (value === '') continue;
-      const found = await client.query(`SELECT id FROM products WHERE ${quoteIdentifier(column)} = $1 ORDER BY id LIMIT 2`, [value]);
-      if (found.rows.length === 1) return found.rows[0].id;
-    }
-    return null;
-  }
-
   static applyDerivedFields(tableName, payload = {}) {
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
       return {};
@@ -624,8 +611,48 @@ class MasterDataController {
               const finalColumnsClause = finalColumns.map((column) => quoteIdentifier(column)).join(', ');
               const updateColumns = finalColumns.filter((column) => column !== 'id' && !protectedOnUpdate.includes(column));
 
+              const rowNumber = index + 2; // header is row 1
               let recordId = null;
-              if (rowHasId && updateColumns.length > 0) {
+
+              // Products: product code is the key. A row without an id that
+              // matches an existing product code UPDATES that product (so the
+              // client can correct their file and import it again), and a
+              // barcode/code already owned by a DIFFERENT product stops the
+              // import - before, such a row was silently skipped and its stock
+              // could land on the product that owned the barcode.
+              let productTargetId = null;
+              if (this.tableName === 'products') {
+                const code = String(payload.product_code ?? '').trim();
+                const barcode = String(payload.barcode ?? '').trim();
+                if (code === '' || barcode === '') {
+                  throw new HttpError(400, `Row ${rowNumber}: product_code and barcode are required.`);
+                }
+                const byCode = (await client.query('SELECT id FROM products WHERE product_code = $1', [code])).rows[0]?.id ?? null;
+                if (rowHasId) {
+                  if (byCode !== null && String(byCode) !== String(payload.id).trim()) {
+                    throw new HttpError(400, `Row ${rowNumber}: product code "${code}" already belongs to another product.`);
+                  }
+                } else {
+                  productTargetId = byCode;
+                }
+                const ownId = rowHasId ? String(payload.id).trim() : (productTargetId === null ? null : String(productTargetId));
+                const byBarcode = (await client.query('SELECT id, product_code, name FROM products WHERE barcode = $1', [barcode])).rows[0] ?? null;
+                if (byBarcode && String(byBarcode.id) !== ownId) {
+                  throw new HttpError(400, `Row ${rowNumber}: barcode "${barcode}" already belongs to another product (${byBarcode.product_code || '-'} ${byBarcode.name || ''}).`);
+                }
+              }
+
+              if (productTargetId !== null) {
+                if (updateColumns.length > 0) {
+                  const setClause = updateColumns.map((column, i) => `${quoteIdentifier(column)} = $${i + 1}`).join(', ');
+                  await client.query(
+                    `UPDATE products SET ${setClause} WHERE id = $${updateColumns.length + 1}`,
+                    [...updateColumns.map((column) => payload[column]), productTargetId]
+                  );
+                }
+                recordId = productTargetId;
+                updated += 1;
+              } else if (rowHasId && updateColumns.length > 0) {
                 const setClause = updateColumns.map((column) => `${quoteIdentifier(column)} = EXCLUDED.${quoteIdentifier(column)}`).join(', ');
                 const upsert = await client.query(
                   `INSERT INTO ${quoteIdentifier(this.tableName)} (${finalColumnsClause}) VALUES (${finalPlaceholders}) ON CONFLICT (id) DO UPDATE SET ${setClause} RETURNING ${quoteIdentifier('id')}`,
@@ -646,12 +673,10 @@ class MasterDataController {
               }
 
               if (stockColumns.length > 0) {
-                const rowNumber = index + 2; // header is row 1
                 const quantities = stockColumns
                   .map(({ header, warehouse }) => ({ warehouse, quantity: openingStock.parseQuantity(row[header], rowNumber, header) }))
                   .filter((cell) => cell.quantity !== null);
                 if (quantities.length > 0) {
-                  if (recordId === null) recordId = await MasterDataController.findExistingProductId(client, row);
                   if (recordId === null) {
                     throw new HttpError(400, `Row ${rowNumber}: product could not be saved, so its opening stock can't be set.`);
                   }
@@ -680,6 +705,10 @@ class MasterDataController {
           fs.unlink(req.file.path, () => {});
           if (error instanceof HttpError) {
             return res.status(error.statusCode).json({ message: error.message });
+          }
+          if (error.code === '23505') {
+            // Unique value (code, name...) already used by another record.
+            return res.status(400).json({ message: `Import stopped, nothing was saved: a value that must be unique is already used. ${error.detail || ''}`.trim() });
           }
           res.status(500).json({ error: error.message });
         }

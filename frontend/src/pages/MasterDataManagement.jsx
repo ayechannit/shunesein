@@ -1886,7 +1886,7 @@ const MasterDataManagement = ({ token, onLogout }) => {
               </div>
             </div>
             <p className="field-hint">
-              Each warehouse with changes gets one “Opening Stock” stock adjustment on this date (value = quantity × cost price, booked to Owner's Equity).
+              A row whose product code already exists updates that product, so you can correct your file and import it again. Each warehouse with stock changes gets one “Opening Stock” stock adjustment on this date (value = quantity × cost price, booked to Owner's Equity).
               If you import an old export, stock is set back to the numbers in that file, so delete the stock columns if you only changed product details.
             </p>
           </div>
