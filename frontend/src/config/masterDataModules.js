@@ -395,13 +395,13 @@ export const MASTER_DATA_MODULES = {
       { key: 'name', label: 'Name', type: 'text', required: true, placeholder: 'Payment method name' },
       { key: 'description', label: 'Description', type: 'textarea', placeholder: 'Optional description' },
       { key: 'is_active', label: 'Active', type: 'checkbox' },
-      { key: 'affects_cash_drawer', label: 'Counts as Cash (POS drawer)', type: 'checkbox' },
+      { key: 'affects_cash_drawer', label: 'Cash (notes and coins - can go into a van\'s cash bag)', type: 'checkbox' },
     ],
     columns: [
       { key: 'code', label: 'Code', sortable: true },
       { key: 'name', label: 'Name', sortable: true },
       { key: 'is_active', label: 'Status' },
-      { key: 'affects_cash_drawer', label: 'Cash Drawer' },
+      { key: 'affects_cash_drawer', label: 'Cash' },
       { key: 'description', label: 'Description' },
     ],
     sortOptions: [

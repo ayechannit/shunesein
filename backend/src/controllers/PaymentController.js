@@ -91,6 +91,32 @@ const recordPayment = async (client, {
     resolvedAccountId = null; // no cash/bank movement - funded from the deposit instead
   }
 
+  // A vehicle's cash bag (route sales) only takes CASH for an invoice on
+  // that vehicle's OPEN trip - settlement counts the bag as cash the rider
+  // must hand in. KPay/bank money into the bag would show as a rider
+  // shortage; a late credit collection into a settled van's bag would be
+  // counted again on its next trip.
+  if (resolvedAccountId) {
+    const bag = (await client.query(
+      `SELECT v.id AS vehicle_id, a.name AS account_name
+       FROM vehicles v JOIN accounts a ON a.id = v.cash_account_id
+       WHERE v.cash_account_id = $1`,
+      [resolvedAccountId]
+    )).rows[0];
+    if (bag) {
+      const method = (await client.query('SELECT name, affects_cash_drawer FROM payment_methods WHERE id = $1', [resolvedPaymentMethodId])).rows[0];
+      if (!method?.affects_cash_drawer) {
+        throw new HttpError(400, `${method?.name || 'This payment method'} is not cash, so it can't go into ${bag.account_name} (a vehicle's cash bag). Choose the bank / KPay account.`);
+      }
+      const trip = transaction_type === 'sale' && transaction.route_trip_id
+        ? (await client.query('SELECT vehicle_id, status FROM route_trips WHERE id = $1', [transaction.route_trip_id])).rows[0]
+        : null;
+      if (!trip || trip.status !== 'on_route' || Number(trip.vehicle_id) !== Number(bag.vehicle_id)) {
+        throw new HttpError(400, `${bag.account_name} is a vehicle's cash bag - only cash for invoices on that vehicle's open trip goes there. Choose the office cash account.`);
+      }
+    }
+  }
+
   const paymentQuery = `
     INSERT INTO payments (
       transaction_type, transaction_id, payment_date, payment_method_id,

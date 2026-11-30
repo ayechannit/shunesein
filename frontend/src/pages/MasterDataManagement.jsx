@@ -1351,6 +1351,10 @@ const MasterDataManagement = ({ token, onLogout }) => {
       return productType?.name || value || '-';
     }
 
+    if (column.key === 'affects_cash_drawer') {
+      return value ? 'Cash' : '-';
+    }
+
     if (column.key === 'is_active') {
       return <StatusBadge value={Boolean(value)} />;
     }

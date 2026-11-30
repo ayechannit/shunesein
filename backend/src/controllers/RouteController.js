@@ -277,14 +277,21 @@ class RouteController {
         SELECT rt.*, v.name AS vehicle_name, v.vehicle_type, COALESCE(NULLIF(u.full_name, ''), u.username) AS salesperson_name,
                COALESCE(inv.invoice_count, 0)::int AS invoice_count,
                COALESCE(inv.sales_total, 0) AS sales_total,
+               COALESCE(inv.credit_due, 0) AS credit_due,
                a.balance AS cash_in_bag
         FROM route_trips rt
         JOIN vehicles v ON v.id = rt.vehicle_id
         JOIN accounts a ON a.id = v.cash_account_id
         LEFT JOIN users u ON u.id = rt.salesperson_id
         LEFT JOIN (
-          SELECT route_trip_id, COUNT(*) AS invoice_count, SUM(net_amount) AS sales_total
-          FROM sales_invoices WHERE route_trip_id IS NOT NULL GROUP BY route_trip_id
+          -- credit_due: what customers on this trip still owe right now
+          -- (live, so it drops as the office records late collections).
+          SELECT si.route_trip_id, COUNT(*) AS invoice_count, SUM(si.net_amount) AS sales_total,
+                 SUM(GREATEST(si.net_amount - COALESCE(pd.paid, 0), 0)) AS credit_due
+          FROM sales_invoices si
+          LEFT JOIN (SELECT transaction_id, SUM(amount) AS paid FROM payments WHERE transaction_type = 'sale' GROUP BY transaction_id) pd
+            ON pd.transaction_id = si.id
+          WHERE si.route_trip_id IS NOT NULL GROUP BY si.route_trip_id
         ) inv ON inv.route_trip_id = rt.id
         ${where}
         ORDER BY ${sortBy} ${order}, rt.id DESC
@@ -352,7 +359,7 @@ class RouteController {
         ),
         db.query(
           `SELECT si.id, si.invoice_number, si.invoice_date, si.net_amount, si.payment_status, si.warehouse_id,
-                  c.name AS customer_name,
+                  c.name AS customer_name, c.phone AS customer_phone,
                   COALESCE((SELECT SUM(amount) FROM payments p WHERE p.transaction_type = 'sale' AND p.transaction_id = si.id AND p.account_id = $2), 0) AS paid_to_bag,
                   COALESCE((SELECT SUM(amount) FROM payments p WHERE p.transaction_type = 'sale' AND p.transaction_id = si.id AND (p.account_id IS DISTINCT FROM $2)), 0) AS paid_elsewhere
            FROM sales_invoices si LEFT JOIN customers c ON c.id = si.customer_id

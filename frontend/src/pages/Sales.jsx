@@ -746,6 +746,13 @@ const Sales = ({ token, onLogout, embedded = false, defaultTab = 'orders', hasPe
     fetchOpenTrips(token).then(setOpenTrips).catch(() => {});
   };
 
+  // Cash-bag account of the route trip selected on the invoice form ('' if none).
+  const tripBagAccountId = () => {
+    if (!formValues.route_trip_id) return '';
+    const trip = openTrips.find((t) => String(t.id) === String(formValues.route_trip_id));
+    return trip?.cash_account_id ? String(trip.cash_account_id) : '';
+  };
+
   // New invoice: load payment methods/accounts for the Paid Amount section
   // and preselect the cash method + a cash account (the user can change them;
   // a route trip preselects the vehicle's cash bag instead - tripFormValues).
@@ -858,6 +865,14 @@ const Sales = ({ token, onLogout, embedded = false, defaultTab = 'orders', hasPe
         if (!Number.isFinite(paid) || paid < 0) nextErrors.paid_amount = 'Paid amount cannot be negative.';
         else if (paid > net + 0.01) nextErrors.paid_amount = `Paid amount cannot be more than the net amount (${formatNumber(net)}).`;
         if (paid > 0 && !formValues.payment_method_id) nextErrors.payment_method_id = 'Choose how it was paid.';
+        if (paid > 0 && formValues.route_trip_id && formValues.payment_method_id) {
+          const method = paymentMethods.find((m) => String(m.id) === String(formValues.payment_method_id));
+          const bagId = tripBagAccountId();
+          if (!method?.affects_cash_drawer) {
+            if (!formValues.payment_account_id) nextErrors.payment_account_id = `Choose the account the ${method?.name || 'payment'} went into.`;
+            else if (bagId && String(formValues.payment_account_id) === bagId) nextErrors.payment_account_id = `${method?.name || 'This payment'} is not cash - it can't go into the vehicle's cash bag.`;
+          }
+        }
       }
     }
     if (formValues.needs_delivery && !formValues.route_trip_id && !String(formValues.delivery_address || '').trim()) {
@@ -1468,7 +1483,18 @@ const Sales = ({ token, onLogout, embedded = false, defaultTab = 'orders', hasPe
           <label>Paid by *</label>
           <SearchableSelect
             value={formValues.payment_method_id}
-            onChange={(value) => setFormField('payment_method_id', value)}
+            onChange={(value) => {
+              // Route trip: cash goes into the van's bag; any other method must
+              // go to its own account (the bag only holds cash).
+              const method = paymentMethods.find((m) => String(m.id) === String(value));
+              const bagId = tripBagAccountId();
+              setFormValues((previous) => {
+                let accountId = previous.payment_account_id;
+                if (bagId && method?.affects_cash_drawer) accountId = bagId;
+                else if (bagId && String(accountId) === bagId) accountId = '';
+                return { ...previous, payment_method_id: value, payment_account_id: accountId };
+              });
+            }}
             options={paymentMethods.filter((method) => method.is_active !== false && method.code !== 'SUPPLIER_DEPOSIT').map((method) => ({ value: String(method.id), label: method.name }))}
             placeholder="Select method"
           />
@@ -1483,7 +1509,8 @@ const Sales = ({ token, onLogout, embedded = false, defaultTab = 'orders', hasPe
             placeholder="Select account"
             allowEmpty
           />
-          {formValues.route_trip_id ? <span className="field-hint">Cash on a trip goes into the vehicle's cash bag, counted at settlement.</span> : null}
+          {formErrors.payment_account_id ? <div className="field-error">{formErrors.payment_account_id}</div> : null}
+          {formValues.route_trip_id ? <span className="field-hint">Cash goes into the vehicle's cash bag (counted at settlement). KPay / bank: choose that account.</span> : null}
         </div>
         <div className="form-field">
           <label>Reference No.</label>

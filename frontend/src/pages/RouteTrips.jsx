@@ -432,6 +432,7 @@ const RouteTrips = ({ token, onLogout, embedded = false, hasPermission = () => t
     { key: 'route_name', label: 'Route' },
     { key: 'invoice_count', label: 'Invoices' },
     { key: 'sales_total', label: 'Sales' },
+    { key: 'credit_due', label: 'Credit to collect' },
     { key: 'cash', label: 'Cash' },
     { key: 'status', label: 'Status' },
     { key: 'settlement_date', label: 'Settled On' },
@@ -442,6 +443,12 @@ const RouteTrips = ({ token, onLogout, embedded = false, hasPermission = () => t
     if (column.key === 'settlement_date') return row.settlement_date ? formatDate(row.settlement_date) : '-';
     if (column.key === 'status') return <StatusBadge value={row.status} />;
     if (column.key === 'sales_total') return fmt(row.sales_total);
+    if (column.key === 'credit_due') {
+      // Live: drops to "-" once the office has recorded every late collection.
+      return Number(row.credit_due || 0) > 0
+        ? <strong style={{ color: 'var(--md-danger)' }}>{fmt(row.credit_due)}</strong>
+        : '-';
+    }
     if (column.key === 'cash') {
       if (row.status === 'on_route') return <span title="Cash in the vehicle's bag now">{fmt(row.cash_in_bag)} in bag</span>;
       const diff = Number(row.cash_difference || 0);
@@ -724,6 +731,39 @@ const RouteTrips = ({ token, onLogout, embedded = false, hasPermission = () => t
                 )}
               </div>
 
+              {(() => {
+                // Customers who still owe money on this trip - the office tells
+                // the rider to collect it; when the rider hands it in, a user
+                // with "Receive customer payments" records it on the invoice.
+                const creditInvoices = detail.invoices.filter((inv) => Number(inv.balance_due) > 0);
+                if (creditInvoices.length === 0) return null;
+                const creditTotal = creditInvoices.reduce((sum, inv) => sum + Number(inv.balance_due), 0);
+                return (
+                  <div className="procurement-card" style={{ borderLeft: '4px solid var(--md-danger)' }}>
+                    <strong className="route-card-title">Credit to collect ({creditInvoices.length}) - {fmt(creditTotal)}</strong>
+                    <div className="field-hint" style={{ marginBottom: 8 }}>
+                      These customers did not pay in full. Ask the rider to collect it. When the rider hands the money to the office, record it on the invoice
+                      (Sales Invoices › View › Record Payment) into the office cash or bank account - not the vehicle&apos;s cash bag.
+                    </div>
+                    <table className="procurement-items-table">
+                      <thead><tr><th>Invoice</th><th>Date</th><th>Customer</th><th>Phone</th><th>Amount</th><th>Still owed</th></tr></thead>
+                      <tbody>
+                        {creditInvoices.map((inv) => (
+                          <tr key={inv.id}>
+                            <td data-label="Invoice">{inv.invoice_number}</td>
+                            <td data-label="Date">{formatDate(inv.invoice_date)}</td>
+                            <td data-label="Customer">{inv.customer_name || '-'}</td>
+                            <td data-label="Phone">{inv.customer_phone || '-'}</td>
+                            <td data-label="Amount">{fmt(inv.net_amount)}</td>
+                            <td data-label="Still owed"><strong style={{ color: 'var(--md-danger)' }}>{fmt(inv.balance_due)}</strong></td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                );
+              })()}
+
               <div className="procurement-card">
                 <strong className="route-card-title">Invoices ({detail.invoices.length})</strong>
                 <table className="procurement-items-table">
@@ -737,7 +777,7 @@ const RouteTrips = ({ token, onLogout, embedded = false, hasPermission = () => t
                         <td data-label="Amount">{fmt(inv.net_amount)}</td>
                         <td data-label="Paid to bag">{fmt(inv.paid_to_bag)}</td>
                         <td data-label="Paid elsewhere">{fmt(inv.paid_elsewhere)}</td>
-                        <td data-label="Balance">{fmt(inv.balance_due)}</td>
+                        <td data-label="Balance">{Number(inv.balance_due) > 0 ? <strong style={{ color: 'var(--md-danger)' }}>{fmt(inv.balance_due)}</strong> : fmt(inv.balance_due)}</td>
                       </tr>
                     ))}
                     {detail.invoices.length === 0 ? <tr><td colSpan={7}>No invoices yet.</td></tr> : null}
