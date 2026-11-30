@@ -500,6 +500,9 @@ const Sales = ({ token, onLogout, embedded = false, defaultTab = 'orders', hasPe
   const canEdit = hasPermission(defaultTab === 'orders' ? 'manage_sale_orders_edit' : 'manage_sales_invoices_edit');
   const canDelete = hasPermission(defaultTab === 'orders' ? 'manage_sale_orders_delete' : 'manage_sales_invoices_delete');
   const canEditPayments = hasPermission('manage_payments_edit');
+  // Receiving payment on a credit invoice later (Record Payment) - migration 037.
+  // Entering a paid amount on a NEW invoice needs no payment permission.
+  const canReceivePayments = hasPermission('receive_customer_payments');
   const canDeletePayments = hasPermission('manage_payments_delete');
   // "Convert to Invoice" on an approved order creates an invoice, a
   // separately-permissioned action from editing the order itself.
@@ -2166,7 +2169,11 @@ const Sales = ({ token, onLogout, embedded = false, defaultTab = 'orders', hasPe
                   <p className="payment-history-empty">No payments recorded yet.</p>
                 )}
 
-                {remaining > 0 ? (
+                {remaining > 0 && !canReceivePayments ? (
+                  <div className="field-hint" style={{ marginTop: 12 }}>
+                    Balance due {formatNumber(remaining)}. A user with the "Receive customer payments" permission can record the payment.
+                  </div>
+                ) : remaining > 0 ? (
                   <div className="payment-form-card">
                     <h4 className="payment-form-header">Record customer receipt</h4>
                     {paymentError ? <div className="status-banner status-banner-error">{paymentError}</div> : null}

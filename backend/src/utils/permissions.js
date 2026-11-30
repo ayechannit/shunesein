@@ -125,6 +125,8 @@ module.exports = {
   MANAGE_FINANCE_TRANSFERS_DELETE: 'manage_finance_transfers_delete',
   MANAGE_PAYMENTS_EDIT: 'manage_payments_edit',
   MANAGE_PAYMENTS_DELETE: 'manage_payments_delete',
+  // Record Payment on a credit sales invoice (migration 037); supplier payments stay on MANAGE_PAYMENTS.
+  RECEIVE_CUSTOMER_PAYMENTS: 'receive_customer_payments',
   MANAGE_DELIVERY_EDIT: 'manage_delivery_edit',
   MANAGE_DELIVERY_DELETE: 'manage_delivery_delete',
 };
