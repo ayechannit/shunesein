@@ -3,7 +3,7 @@ const { Parser } = require('json2csv');
 const csv = require('csv-parser');
 const fs = require('fs');
 const { Readable } = require('stream');
-const { CsvEncodingError, decodeCsvBuffer, detectSeparator, withBom } = require('../utils/csvText');
+const { CsvEncodingError, decodeCsvBuffer, detectSeparator, withBom, labelHeader, normalizeHeader } = require('../utils/csvText');
 const HttpError = require('../utils/HttpError');
 const { roleHasPermission } = require('../middleware/auth');
 const { MANAGE_STOCK } = require('../utils/permissions');
@@ -102,6 +102,14 @@ const sampleRows = {
   income_expense_categories: { name: 'ဆိုင်ခန်းငှားခ', type: 'expense', description: 'လစဉ် ဆိုင်ခန်းငှားခ' },
   roles: { name: 'Cashier', description: 'ငွေကိုင်' },
   users: { username: 'newuser', full_name: 'မောင်မောင်', status: 'active' },
+};
+
+// Required in the forms but not NOT NULL in the DB schema - marked
+// "(required)" in the sample on top of the schema's NOT NULL columns and
+// requiredColumnsByTable.
+const sampleRequiredExtra = {
+  products: ['product_type_id'],
+  users: ['role_id'],
 };
 
 // Foreign-key columns in the sample get the first existing id of the table
@@ -466,7 +474,7 @@ class MasterDataController {
 
     const results = [];
     Readable.from([text])
-      .pipe(csv({ separator: detectSeparator(text), mapHeaders: ({ header }) => header.trim() }))
+      .pipe(csv({ separator: detectSeparator(text), mapHeaders: ({ header }) => normalizeHeader(header) }))
       .on('data', (data) => results.push(data))
       .on('error', (error) => {
         fs.unlink(req.file.path, () => {});
@@ -618,18 +626,39 @@ class MasterDataController {
       const row = {};
       columns.forEach((column) => { row[column] = example[column] ?? ''; });
 
+      // Required columns first, then optional ones; each header carries a
+      // "(required)" / "(optional)" label that import strips again.
+      const notNull = await db.query(
+        `SELECT column_name FROM information_schema.columns
+         WHERE table_schema = 'public' AND table_name = $1 AND is_nullable = 'NO' AND column_default IS NULL`,
+        [this.tableName]
+      );
+      const requiredSet = new Set([
+        ...notNull.rows.map((r) => r.column_name),
+        ...(requiredColumnsByTable[this.tableName] || []),
+        ...(sampleRequiredExtra[this.tableName] || []),
+      ]);
+      const ordered = [...columns.filter((c) => requiredSet.has(c)), ...columns.filter((c) => !requiredSet.has(c))];
+
+      const fields = [];
+      const labelledRow = {};
+      ordered.forEach((column) => {
+        const header = labelHeader(column, requiredSet.has(column));
+        fields.push(header);
+        labelledRow[header] = row[column];
+      });
+
       // Products: one opening-stock column per warehouse (example qty in the first).
-      const fields = [...columns];
       if (this.tableName === 'products') {
         const warehouses = await openingStock.loadWarehouses(db);
         warehouses.forEach((warehouse, index) => {
-          const header = openingStock.stockColumnName(warehouse);
+          const header = labelHeader(openingStock.stockColumnName(warehouse), false);
           fields.push(header);
-          row[header] = index === 0 ? '100' : '';
+          labelledRow[header] = index === 0 ? '100' : '';
         });
       }
 
-      const csvData = new Parser({ fields }).parse([row]);
+      const csvData = new Parser({ fields }).parse([labelledRow]);
 
       res.header('Content-Type', 'text/csv; charset=utf-8');
       res.attachment(`${this.tableName}_sample.csv`);

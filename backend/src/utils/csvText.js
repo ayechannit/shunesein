@@ -50,10 +50,18 @@ const detectSeparator = (text) => {
 
 const withBom = (csvText) => `${UTF8_BOM}${csvText}`;
 
+// The Sample CSV labels each header "name (required)" / "phone (optional)";
+// import strips that label so the filled-in sample imports as-is.
+const HEADER_LABEL = /\s*\((required|optional)\)\s*$/i;
+const labelHeader = (column, required) => `${column} (${required ? 'required' : 'optional'})`;
+const normalizeHeader = (header) => String(header).trim().replace(HEADER_LABEL, '').trim();
+
 module.exports = {
   CsvEncodingError,
   decodeCsvBuffer,
   detectSeparator,
   withBom,
+  labelHeader,
+  normalizeHeader,
   UTF8_BOM,
 };
