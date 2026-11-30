@@ -104,7 +104,6 @@ const AuditLog = ({ token, onLogout, embedded = false, viewerTimezone }) => {
     { key: 'username', label: 'User' },
     { key: 'action', label: 'Action' },
     { key: 'target_table', label: 'Table' },
-    { key: 'target_id', label: 'Record ID' },
   ];
 
   const renderCell = (row, column) => {

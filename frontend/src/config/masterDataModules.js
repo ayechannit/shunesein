@@ -48,7 +48,6 @@ export const MASTER_DATA_MODULES = {
       { key: 'description', label: 'Description', type: 'textarea', placeholder: 'Optional description' },
     ],
     columns: [
-      { key: 'id', label: 'ID', sortable: true, width: '84px' },
       { key: 'name', label: 'Name', sortable: true },
       { key: 'description', label: 'Description' },
       { key: 'created_at', label: 'Created' },
@@ -172,7 +171,6 @@ export const MASTER_DATA_MODULES = {
       { key: 'description', label: 'Description', type: 'textarea', placeholder: 'Optional description' },
     ],
     columns: [
-      { key: 'id', label: 'ID', sortable: true, width: '84px' },
       { key: 'name', label: 'Name', sortable: true },
       { key: 'description', label: 'Description' },
       { key: 'created_at', label: 'Created' },

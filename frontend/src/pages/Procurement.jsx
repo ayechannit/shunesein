@@ -1303,7 +1303,7 @@ const SupplierDepositsTab = ({ token, onLogout, embedded, suppliers, hasPermissi
 
       {viewRecord ? (
         <MasterModal
-          title={`Supplier Deposit #${viewRecord.id}`}
+          title={viewRecord.reference_no ? `Supplier Deposit ${viewRecord.reference_no}` : 'Supplier Deposit'}
           description={`Supplier: ${viewRecord.supplier_name || '-'}`}
           onClose={() => setViewRecord(null)}
           footer={<button type="button" className="master-button master-button-secondary" onClick={() => setViewRecord(null)}>Close</button>}
