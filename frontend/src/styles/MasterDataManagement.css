@@ -634,6 +634,74 @@ input[type="radio"] { accent-color: var(--md-primary); }
 /* ═══════════════════════════════════════════════════════════════
    BUTTONS
    ═══════════════════════════════════════════════════════════════ */
+/* Compact labelled select that sits in a row of .master-button (e.g. the
+   Stock Count "Paper" picker next to Print): same height, border, radius and
+   type as the buttons, with its own chevron instead of the browser's. */
+.print-setup-picker {
+  height: 38px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 0 0 12px;
+  border: 1px solid var(--md-border);
+  border-radius: var(--md-radius);
+  background: var(--md-surface);
+  color: var(--md-muted);
+  font-size: 12px;
+  font-weight: 600;
+  box-sizing: border-box;
+  cursor: pointer;
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.print-setup-picker:hover {
+  border-color: var(--md-primary-line);
+}
+
+.print-setup-picker:focus-within {
+  border-color: var(--md-primary-line);
+  box-shadow: 0 0 0 3px var(--md-focus-ring);
+}
+
+.print-setup-picker select {
+  height: 36px;
+  max-width: 220px;
+  padding: 0 32px 0 0;
+  border: 0;
+  background: transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 12px center;
+  color: var(--md-text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  appearance: none;
+  -webkit-appearance: none;
+  outline: none;
+  cursor: pointer;
+}
+
+.print-setup-picker select:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+/* Stock Count toolbar: the shared ".procurement-toolbar > .procurement-actions"
+   rule (flex: 0 0 auto) never lets the row shrink, so on a phone the buttons
+   and the Paper picker ran past the card. Let this row take the free space,
+   wrap, and stay right-aligned on wide screens. */
+.procurement-toolbar > .procurement-actions.count-sheet-actions {
+  flex: 1 1 auto;
+  min-width: 0;
+  justify-content: flex-end;
+  align-items: center;
+}
+
+@media (max-width: 720px) {
+  .procurement-toolbar > .procurement-actions.count-sheet-actions { justify-content: flex-start; }
+  .print-setup-picker { width: 100%; min-width: 0; }
+  .print-setup-picker select { flex: 1; min-width: 0; max-width: none; }
+}
+
 .master-button {
   min-height: 38px;
   padding: 0 16px;

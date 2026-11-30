@@ -1683,7 +1683,7 @@ const StockCountTab = ({ token, onLogout, warehouses, setPageSuccess, setPageErr
         <div className="procurement-card">
           <div className="procurement-toolbar">
             <strong>Physical Count</strong>
-            <div className="procurement-actions">
+            <div className="procurement-actions count-sheet-actions">
               {discrepancyCount > 0 ? <StatusBadge value={`${discrepancyCount} ${discrepancyCount === 1 ? 'discrepancy' : 'discrepancies'}`} type="warning" /> : null}
               <button type="button" className="master-button master-button-secondary" onClick={handleExport} disabled={stockRows.length === 0} title="Export to CSV">
                 <DownloadIcon className="button-icon" /><span>Export</span>
@@ -1693,15 +1693,19 @@ const StockCountTab = ({ token, onLogout, warehouses, setPageSuccess, setPageErr
               </button>
               <input ref={importInputRef} type="file" accept=".csv" hidden onChange={handleImportFile} />
               {printSetups.length > 1 ? (
-                <select
-                  value={printSetupId || defaultPrintSetup?.id || ''}
-                  onChange={(e) => setPrintSetupId(e.target.value)}
-                  title="Page setup to print with"
-                >
-                  {printSetups.map((setup) => (
-                    <option key={setup.id} value={setup.id}>{setup.name}{setup.is_default ? ' (Default)' : ''}</option>
-                  ))}
-                </select>
+                // Paper size for the count sheet, styled like the buttons beside it.
+                <label className="print-setup-picker" title="Page setup to print with">
+                  <span>Paper</span>
+                  <select
+                    value={printSetupId || defaultPrintSetup?.id || ''}
+                    onChange={(e) => setPrintSetupId(e.target.value)}
+                    disabled={stockRows.length === 0}
+                  >
+                    {printSetups.map((setup) => (
+                      <option key={setup.id} value={setup.id}>{setup.name}{setup.is_default ? ' (Default)' : ''}</option>
+                    ))}
+                  </select>
+                </label>
               ) : null}
               <button type="button" className="master-button master-button-secondary" onClick={handlePrint} disabled={stockRows.length === 0} title="Print count sheet">
                 <PrinterIcon className="button-icon" /><span>Print</span>
