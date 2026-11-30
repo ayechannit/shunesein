@@ -117,7 +117,6 @@ const sampleRequiredExtra = {
 // Foreign-key columns in the sample get the first existing id of the table
 // they point at, so the example row imports cleanly as-is.
 const sampleForeignKeys = {
-  products: { category_id: 'categories' },
   users: { role_id: 'roles' },
 };
 
@@ -206,6 +205,35 @@ class MasterDataController {
       }
       row.product_type_id = resolved;
       delete row.product_type;
+    });
+  }
+
+  // Products CSV: optional "category" column holds the category NAME (any
+  // letter case). Blank = no category. A name that doesn't exist is an error
+  // (create it under Categories first) rather than silently making a new one
+  // from a typo. Files with category_id (older exports) still work.
+  static async resolveCategories(rows) {
+    if (!Object.prototype.hasOwnProperty.call(rows[0], 'category')) return;
+    const categories = (await db.query('SELECT id, name FROM categories ORDER BY id')).rows;
+    const byName = new Map();
+    categories.forEach((c) => {
+      const key = String(c.name).trim().toLowerCase();
+      if (!byName.has(key)) byName.set(key, c.id);
+    });
+
+    rows.forEach((row, index) => {
+      const name = String(row.category ?? '').trim();
+      delete row.category;
+      if (name === '') {
+        // Keep an explicit category_id if the file has one, else no category.
+        if (!Object.prototype.hasOwnProperty.call(row, 'category_id')) row.category_id = '';
+        return;
+      }
+      const id = byName.get(name.toLowerCase());
+      if (id === undefined) {
+        throw new HttpError(400, `Row ${index + 2}: category "${name}" does not exist. Create it under Categories first, or leave the cell blank.`);
+      }
+      row.category_id = id;
     });
   }
 
@@ -470,11 +498,20 @@ class MasterDataController {
         // Product type by name ("Raw Material" / "Finished Goods") instead of its
         // id; the old unused product_type text column is replaced by it.
         const typeNames = new Map((await db.query('SELECT id, name FROM product_types')).rows.map((t) => [t.id, t.name]));
-        fields = [...exportColumns.filter((c) => c !== 'product_type_id'), ...warehouses.map(openingStock.stockColumnName)];
+        const categoryNames = new Map((await db.query('SELECT id, name FROM categories')).rows.map((c) => [c.id, c.name]));
+        fields = [
+          ...exportColumns.filter((c) => c !== 'product_type_id').map((c) => (c === 'category_id' ? 'category' : c)),
+          ...warehouses.map(openingStock.stockColumnName),
+        ];
         if (!fields.includes('product_type')) fields.splice(fields.indexOf('name') + 1, 0, 'product_type');
         rows = result.rows.map((row) => {
-          const out = { ...row, product_type: typeNames.get(row.product_type_id) ?? '' };
+          const out = {
+            ...row,
+            product_type: typeNames.get(row.product_type_id) ?? '',
+            category: row.category_id == null ? '' : (categoryNames.get(row.category_id) ?? ''),
+          };
           delete out.product_type_id;
+          delete out.category_id;
           warehouses.forEach((warehouse) => {
             const quantity = matrix[row.id]?.[warehouse.id];
             out[openingStock.stockColumnName(warehouse)] = quantity === undefined ? '' : quantity;
@@ -527,6 +564,7 @@ class MasterDataController {
 
           if (this.tableName === 'products') {
             await MasterDataController.resolveProductTypes(results);
+            await MasterDataController.resolveCategories(results);
           }
 
           const allowedColumns = await MasterDataController.getAllowedColumns(this.tableName);
@@ -654,9 +692,18 @@ class MasterDataController {
     try {
       const allowedColumns = await MasterDataController.getAllowedColumns(this.tableName);
       const excluded = [...sampleExcludedColumns, ...(sampleExcludedColumnsByTable[this.tableName] || [])];
-      const columns = allowedColumns.filter((column) => !excluded.includes(column));
+      // Products: the category is typed by name in a "category" column, in
+      // place of category_id.
+      const columns = allowedColumns
+        .filter((column) => !excluded.includes(column))
+        .map((column) => (this.tableName === 'products' && column === 'category_id' ? 'category' : column));
 
       const example = { ...(sampleRows[this.tableName] || {}) };
+      if (this.tableName === 'products') {
+        // Only an existing category, so the unchanged sample still imports.
+        const firstCategory = await db.query('SELECT name FROM categories ORDER BY id LIMIT 1');
+        example.category = firstCategory.rows[0]?.name ?? '';
+      }
       const foreignKeys = sampleForeignKeys[this.tableName] || {};
       for (const [column, refTable] of Object.entries(foreignKeys)) {
         if (!columns.includes(column)) continue;
