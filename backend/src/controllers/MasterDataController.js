@@ -76,7 +76,8 @@ const requiredColumnsByTable = {
 const sampleExcludedColumns = ['id', 'created_at', 'updated_at', 'last_login', 'password_hash'];
 const sampleExcludedColumnsByTable = {
   // Recomputed from cost_price / markup on import, so typing it does nothing.
-  products: ['selling_price'],
+  // product_type_id: the sample asks for the type by name in "product_type" instead.
+  products: ['selling_price', 'product_type_id'],
 };
 
 // One example row per table for the sample CSV - Burmese text on purpose, so
@@ -86,6 +87,7 @@ const sampleRows = {
   products: {
     product_code: 'P-0001', barcode: '8850000000001', name: 'ကြက်ဥမုန့်', group_name: 'မုန့်', unit: 'ထုပ်',
     contains: '၁၀ ခု ပါ', cost_price: '1000', markup_type: 'fixed', markup_value: '200', min_stock_level: '10', status: 'active',
+    product_type: 'Finished Goods',
   },
   suppliers: {
     name: 'ရွှေမြန်မာ ကုန်သွယ်ရေး', contact_person: 'ဦးအောင်', phone: '09123456789', email: '',
@@ -108,14 +110,14 @@ const sampleRows = {
 // "(required)" in the sample on top of the schema's NOT NULL columns and
 // requiredColumnsByTable.
 const sampleRequiredExtra = {
-  products: ['product_type_id'],
+  products: ['product_type'],
   users: ['role_id'],
 };
 
 // Foreign-key columns in the sample get the first existing id of the table
 // they point at, so the example row imports cleanly as-is.
 const sampleForeignKeys = {
-  products: { category_id: 'categories', product_type_id: 'product_types' },
+  products: { category_id: 'categories' },
   users: { role_id: 'roles' },
 };
 
@@ -171,6 +173,40 @@ class MasterDataController {
     });
 
     return sanitized;
+  }
+
+  // Products CSV: "product_type" holds the type NAME (Raw Material / Finished
+  // Goods, any letter case). Turn it into product_type_id on every row; the
+  // old free-text product_type column is never written. A file with only
+  // product_type_id (older exports) still works. Missing/unknown -> 400.
+  static async resolveProductTypes(rows) {
+    const hasName = Object.prototype.hasOwnProperty.call(rows[0], 'product_type');
+    const hasId = Object.prototype.hasOwnProperty.call(rows[0], 'product_type_id');
+    if (!hasName && !hasId) {
+      throw new HttpError(400, 'Column "product_type" is required (Raw Material or Finished Goods).');
+    }
+    const types = (await db.query('SELECT id, name FROM product_types ORDER BY id')).rows;
+    const byName = new Map(types.map((t) => [String(t.name).trim().toLowerCase(), t.id]));
+    const byId = new Set(types.map((t) => String(t.id)));
+    const allowed = types.map((t) => t.name).join(' or ');
+
+    rows.forEach((row, index) => {
+      const rowNumber = index + 2;
+      const name = hasName ? String(row.product_type ?? '').trim() : '';
+      const id = hasId ? String(row.product_type_id ?? '').trim() : '';
+      let resolved = null;
+      if (name !== '') {
+        resolved = byName.get(name.toLowerCase()) ?? (byId.has(name) ? Number(name) : null);
+        if (resolved === null) throw new HttpError(400, `Row ${rowNumber}: product_type "${name}" is not valid. Use ${allowed}.`);
+      } else if (id !== '') {
+        if (!byId.has(id)) throw new HttpError(400, `Row ${rowNumber}: product_type_id "${id}" is not valid.`);
+        resolved = Number(id);
+      } else {
+        throw new HttpError(400, `Row ${rowNumber}: product_type is required. Use ${allowed}.`);
+      }
+      row.product_type_id = resolved;
+      delete row.product_type;
+    });
   }
 
   // For a product row that was not inserted because it already exists (no id
@@ -431,9 +467,14 @@ class MasterDataController {
       if (this.tableName === 'products') {
         const warehouses = await openingStock.loadWarehouses(db);
         const matrix = await openingStock.loadStockMatrix(db);
-        fields = [...exportColumns, ...warehouses.map(openingStock.stockColumnName)];
+        // Product type by name ("Raw Material" / "Finished Goods") instead of its
+        // id; the old unused product_type text column is replaced by it.
+        const typeNames = new Map((await db.query('SELECT id, name FROM product_types')).rows.map((t) => [t.id, t.name]));
+        fields = [...exportColumns.filter((c) => c !== 'product_type_id'), ...warehouses.map(openingStock.stockColumnName)];
+        if (!fields.includes('product_type')) fields.splice(fields.indexOf('name') + 1, 0, 'product_type');
         rows = result.rows.map((row) => {
-          const out = { ...row };
+          const out = { ...row, product_type: typeNames.get(row.product_type_id) ?? '' };
+          delete out.product_type_id;
           warehouses.forEach((warehouse) => {
             const quantity = matrix[row.id]?.[warehouse.id];
             out[openingStock.stockColumnName(warehouse)] = quantity === undefined ? '' : quantity;
@@ -483,6 +524,10 @@ class MasterDataController {
       .on('end', async () => {
         try {
           if (results.length === 0) return res.status(400).json({ message: 'CSV is empty' });
+
+          if (this.tableName === 'products') {
+            await MasterDataController.resolveProductTypes(results);
+          }
 
           const allowedColumns = await MasterDataController.getAllowedColumns(this.tableName);
           const validColumns = Object.keys(results[0]).filter((key) => allowedColumns.includes(key));
