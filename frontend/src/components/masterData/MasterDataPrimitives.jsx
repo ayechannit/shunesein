@@ -863,6 +863,10 @@ export const SearchableSelect = ({
   id,
   invalid = false,
 }) => {
+  // Options may also carry `keywords` (extra text the search matches, e.g. a
+  // product's barcode / stock code) and `hint` (small grey text shown beside
+  // the label in the list). Enter picks the first match, so a barcode
+  // scanner (types the code + Enter) selects the product in one go.
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const inputRef = useRef(null);
@@ -886,7 +890,8 @@ export const SearchableSelect = ({
   const filteredOptions = useMemo(() => {
     const term = query.trim().toLowerCase();
     if (!term) return allOptions;
-    return allOptions.filter((option) => String(option.label).toLowerCase().includes(term));
+    return allOptions.filter((option) => String(option.label).toLowerCase().includes(term)
+      || (option.keywords ? String(option.keywords).toLowerCase().includes(term) : false));
   }, [allOptions, query]);
 
   useEffect(() => {
@@ -947,6 +952,7 @@ export const SearchableSelect = ({
               onClick={() => selectOption(option)}
             >
               {option.label}
+              {option.hint ? <small style={{ marginLeft: '8px', opacity: 0.6 }}>{option.hint}</small> : null}
             </button>
           ))
         )}

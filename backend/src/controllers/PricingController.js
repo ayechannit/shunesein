@@ -3,6 +3,15 @@ const { resolvePrice } = require('../utils/pricingEngine');
 const { calculateSellingPrice } = require('../utils/pricing');
 const HttpError = require('../utils/HttpError');
 
+// Price levels a role may use. A role with NO levels ticked under Roles >
+// Price Levels may use every level - ticking some is how you restrict it.
+// (Before, an unconfigured role saw only "Default", so level prices that
+// were set could never be picked.) $N is the role id parameter.
+const roleLevelCondition = (n) => `(
+  NOT EXISTS (SELECT 1 FROM role_price_levels rx WHERE rx.role_id = $${n})
+  OR EXISTS (SELECT 1 FROM role_price_levels rpl WHERE rpl.role_id = $${n} AND rpl.price_level_id = pl.id)
+)`;
+
 class PricingController {
   // Price suggestion for a single line - used while entering a sale order or
   // invoice, before the user overrides it. If price_level_id is passed and
@@ -33,12 +42,44 @@ class PricingController {
       const result = await db.query(
         `SELECT pl.id, pl.name, pl.description
          FROM price_levels pl
-         JOIN role_price_levels rpl ON rpl.price_level_id = pl.id
-         WHERE rpl.role_id = $1
+         WHERE ${roleLevelCondition(1)}
          ORDER BY pl.name ASC`,
         [req.user.role_id]
       );
       res.json({ data: result.rows });
+    } catch (error) {
+      res.status(500).json({ error: error.message });
+    }
+  };
+
+  // One product's selling price at "Default" (its own selling_price) and at
+  // each price level the user's role may use (null = no price set there).
+  // Drives the invoice/order line: the Price Level dropdown shows these
+  // prices, and a product priced at exactly one level gets that level
+  // picked automatically. Selling prices only - no cost, no markup.
+  getProductSalePrices = async (req, res) => {
+    try {
+      const { productId } = req.params;
+      const [productResult, levelsResult] = await Promise.all([
+        db.query('SELECT selling_price FROM products WHERE id = $1', [productId]),
+        db.query(
+          `SELECT pl.id AS price_level_id, pl.name, l.price
+           FROM price_levels pl
+           LEFT JOIN product_price_by_level l ON l.price_level_id = pl.id AND l.product_id = $1
+           WHERE ${roleLevelCondition(2)}
+           ORDER BY pl.name ASC`,
+          [productId, req.user.role_id]
+        ),
+      ]);
+      if (productResult.rows.length === 0) return res.status(404).json({ message: 'Product not found' });
+      res.json({
+        default_price: Number(productResult.rows[0].selling_price || 0),
+        levels: levelsResult.rows.map((row) => ({
+          price_level_id: row.price_level_id,
+          name: row.name,
+          price: row.price === null ? null : Number(row.price),
+        })),
+      });
     } catch (error) {
       res.status(500).json({ error: error.message });
     }

@@ -37,6 +37,7 @@ import {
   fetchWarehouses,
   fetchSuggestedPrice,
   fetchAccessiblePriceLevels,
+  fetchProductSalePrices,
   createSaleOrder,
   updateSaleOrder,
   deleteSaleOrder,
@@ -138,6 +139,13 @@ const emptyReturnForm = () => ({
 // (unlike orders/invoices), so it doesn't share the isOrder-ternary state
 // the rest of this file is built around. See PurchaseReturnsTab in
 // Procurement.jsx for the mirror image of this on the purchasing side.
+// Products are searchable by name, barcode or stock code (product_code); the
+// codes also show in grey beside the name so a code match is easy to confirm.
+const toProductOption = (product) => {
+  const codes = [...new Set([product.product_code, product.barcode].filter(Boolean))];
+  return { value: String(product.id), label: product.name, keywords: codes.join(' '), hint: codes.join(' / ') };
+};
+
 const SalesReturnsTab = ({ token, onLogout, embedded, customers, warehouses, products, hasPermission = () => true }) => {
   const canWrite = hasPermission('manage_sales_returns');
   const canEdit = hasPermission('manage_sales_returns_edit');
@@ -161,7 +169,7 @@ const SalesReturnsTab = ({ token, onLogout, embedded, customers, warehouses, pro
   const [menuOpenId, setMenuOpenId] = useState(null);
   const menuRef = useRef(null);
 
-  const productOptions = useMemo(() => products.map((p) => ({ value: String(p.id), label: p.name })), [products]);
+  const productOptions = useMemo(() => products.map(toProductOption), [products]);
 
   const load = async () => {
     setLoading(true);
@@ -422,7 +430,7 @@ const SalesReturnsTab = ({ token, onLogout, embedded, customers, warehouses, pro
                             onChange={(newValue) => updateItem(index, 'product_id', newValue)}
                             options={productOptions}
                             placeholder="Select product"
-                            searchPlaceholder="Search products..."
+                            searchPlaceholder="Search name, barcode or stock code..."
                           />
                         </td>
                         <td data-label="Quantity"><input type="number" min="0.01" step="0.01" value={item.quantity || ''} onChange={(e) => updateItem(index, 'quantity', e.target.value)} /></td>
@@ -820,9 +828,52 @@ const Sales = ({ token, onLogout, embedded = false, defaultTab = 'orders', hasPe
     }
   };
 
-  const handleItemProductChange = (index, productId) => {
+  // Per-product selling prices (Default + each level this role may use),
+  // cached so the Price Level dropdown can show "Downtown - 1,500" etc.
+  const [salePrices, setSalePrices] = useState({});
+  const salePricesRequested = useRef({});
+  const loadSalePrices = async (productId) => {
+    if (!productId) return null;
+    if (!salePricesRequested.current[productId]) {
+      salePricesRequested.current[productId] = fetchProductSalePrices(token, productId)
+        .then((info) => {
+          setSalePrices((previous) => ({ ...previous, [productId]: info }));
+          return info;
+        })
+        .catch(() => {
+          delete salePricesRequested.current[productId];
+          return null;
+        });
+    }
+    return salePricesRequested.current[productId];
+  };
+  // Lines that already have a product (edit / convert from order) get theirs too.
+  useEffect(() => {
+    (formValues.items || []).forEach((item) => {
+      if (item.product_id) loadSalePrices(String(item.product_id));
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [formValues.items]);
+
+  const handleItemProductChange = async (index, productId) => {
     updateItem(index, 'product_id', productId);
-    applySuggestedPrice(index, productId, formValues.items[index]?.price_level_id);
+    let levelId = formValues.items[index]?.price_level_id || '';
+    // Product with no Default price but a price at exactly one level the
+    // user may use: pick that level, so the line isn't stuck at price 0.
+    const info = await loadSalePrices(productId);
+    if (info && !levelId && !(info.default_price > 0)) {
+      const priced = info.levels.filter((level) => level.price !== null);
+      if (priced.length === 1) {
+        levelId = String(priced[0].price_level_id);
+        setFormValues((previous) => {
+          const nextItems = [...previous.items];
+          if (!nextItems[index] || nextItems[index].product_id !== productId || nextItems[index].price_level_id) return previous;
+          nextItems[index] = { ...nextItems[index], price_level_id: levelId };
+          return { ...previous, items: nextItems };
+        });
+      }
+    }
+    applySuggestedPrice(index, productId, levelId);
   };
 
   const handleItemPriceLevelChange = (index, priceLevelId) => {
@@ -1364,10 +1415,7 @@ const Sales = ({ token, onLogout, embedded = false, defaultTab = 'orders', hasPe
     return accumulator;
   }, {}), [products]);
 
-  const productOptions = useMemo(
-    () => products.map((product) => ({ value: String(product.id), label: product.name })),
-    [products]
-  );
+  const productOptions = useMemo(() => products.map(toProductOption), [products]);
 
   // Option lists for the searchable dropdowns in the order/invoice form.
   // Values are strings so they compare cleanly with formValues (ids arrive
@@ -1399,6 +1447,18 @@ const Sales = ({ token, onLogout, embedded = false, defaultTab = 'orders', hasPe
     () => [{ value: '', label: 'Default' }, ...priceLevels.map((level) => ({ value: String(level.id), label: level.name }))],
     [priceLevels]
   );
+  // Same options with this line's product prices, e.g. "Downtown - 1,500",
+  // "SR - no price", so the user sees which level actually has a price.
+  const priceLevelOptionsFor = (productId) => {
+    const info = productId ? salePrices[String(productId)] : null;
+    if (!info) return priceLevelOptions;
+    const priceText = (price) => (price !== null && price > 0 ? formatNumber(price) : 'no price');
+    const byLevel = new Map(info.levels.map((level) => [String(level.price_level_id), level.price]));
+    return priceLevelOptions.map((option) => ({
+      ...option,
+      label: `${option.label} - ${priceText(option.value === '' ? info.default_price : (byLevel.has(option.value) ? byLevel.get(option.value) : null))}`,
+    }));
+  };
 
   // Quick "New customer" from inside the order/invoice form, so staff don't
   // have to leave a half-filled invoice to add a walk-in customer.
@@ -1725,7 +1785,7 @@ const Sales = ({ token, onLogout, embedded = false, defaultTab = 'orders', hasPe
                           onChange={(newValue) => handleItemProductChange(index, newValue)}
                           options={productOptions}
                           placeholder="Select product"
-                          searchPlaceholder="Search products..."
+                          searchPlaceholder="Search name, barcode or stock code..."
                         />
                         {product ? <div className="field-hint">{product.name}</div> : null}
                         {formErrors[`item-product-${index}`] ? <div className="item-error">{formErrors[`item-product-${index}`]}</div> : null}
@@ -1734,7 +1794,7 @@ const Sales = ({ token, onLogout, embedded = false, defaultTab = 'orders', hasPe
                         <SearchableSelect
                           value={item.price_level_id ? String(item.price_level_id) : ''}
                           onChange={(newValue) => handleItemPriceLevelChange(index, newValue)}
-                          options={priceLevelOptions}
+                          options={priceLevelOptionsFor(item.product_id)}
                           placeholder="Default"
                           searchPlaceholder="Search price levels..."
                         />

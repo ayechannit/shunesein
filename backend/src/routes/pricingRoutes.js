@@ -12,6 +12,7 @@ router.get('/suggest', verifyToken, pricingCtrl.suggestPrice);
 router.get('/accessible-levels', verifyToken, pricingCtrl.getAccessiblePriceLevels);
 router.get('/level-prices', verifyToken, pricingCtrl.getAllLevelPrices);
 router.get('/products/:productId/level-prices', verifyToken, pricingCtrl.getProductLevelPrices);
+router.get('/products/:productId/sale-prices', verifyToken, pricingCtrl.getProductSalePrices);
 router.put('/products/:productId/level-prices', verifyToken, guardLevels, pricingCtrl.replaceProductLevelPrices);
 
 module.exports = router;

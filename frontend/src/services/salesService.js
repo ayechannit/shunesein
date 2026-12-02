@@ -165,6 +165,11 @@ export const fetchSuggestedPrice = async (token, { product_id, price_level_id })
   return response.unit_price;
 };
 
+// A product's selling price at Default and at each level the user's role may
+// use ({ default_price, levels: [{ price_level_id, name, price|null }] }).
+export const fetchProductSalePrices = async (token, productId) =>
+  buildRequest(`${API_ROOT}/pricing/products/${productId}/sale-prices`, token);
+
 // Price levels the current user's role is allowed to use - drives the Price
 // Level dropdown on Sale Orders / Sales Invoices.
 export const fetchAccessiblePriceLevels = async (token) => {
