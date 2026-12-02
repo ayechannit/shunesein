@@ -329,14 +329,14 @@
 }
 
 /* ─── Needs delivery (sale order / invoice form) ─── */
-.delivery-fields { gap: 10px; }
+/* Half-width cell beside Remark: the checkbox lines up with the other
+   fields' labels, and address + phone stack in the same column. */
+.delivery-fields { gap: 10px; align-self: start; }
+.delivery-fields > .checkbox-field { min-height: 20px; }
 .delivery-fields-grid {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
-}
-@media (max-width: 720px) {
-  .delivery-fields-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* ─── Product hint ─── */

@@ -1622,7 +1622,9 @@ const Sales = ({ token, onLogout, embedded = false, defaultTab = 'orders', hasPe
 
     // Hidden for route-trip sales: those are handed over from the vehicle.
     const deliveryFields = formValues.route_trip_id ? null : (
-      <div className="form-field form-field-full delivery-fields">
+      // Half width, so it sits in the free cell beside Remark instead of
+      // dropping to its own row under it.
+      <div className="form-field delivery-fields">
         <label className="checkbox-field" htmlFor="needs-delivery">
           <input id="needs-delivery" type="checkbox" checked={Boolean(formValues.needs_delivery)} onChange={(e) => toggleNeedsDelivery(e.target.checked)} />
           <span>Needs delivery</span>
