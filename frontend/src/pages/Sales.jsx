@@ -1718,14 +1718,14 @@ const Sales = ({ token, onLogout, embedded = false, defaultTab = 'orders', hasPe
       >
         <div className="procurement-shell" ref={formTopRef}>
           {formErrors.submit ? <div className="status-banner status-banner-error" role="alert">{formErrors.submit}</div> : null}
-          <div className="procurement-grid">
+          <div className="procurement-grid sales-form-grid">
             {isOrder ? (
               <>
                 <FormField field={{ key: 'so_number', label: 'SO Number', type: 'text', readOnly: true }} value={formValues.so_number || ''} error={formErrors.so_number} onChange={() => {}} />
                 {customerField}
                 {salespersonField}
                 <FormField field={{ key: 'order_date', label: 'Order Date', type: 'date' }} value={formValues.order_date} error={formErrors.order_date} onChange={(key, value) => setFormValues((previous) => ({ ...previous, [key]: value }))} />
-                <FormField field={{ key: 'remark', label: 'Remark', type: 'textarea' }} value={formValues.remark} error={formErrors.remark} onChange={(key, value) => setFormValues((previous) => ({ ...previous, [key]: value }))} />
+                <div className="sales-remark-cell"><FormField field={{ key: 'remark', label: 'Remark', type: 'textarea' }} value={formValues.remark} error={formErrors.remark} onChange={(key, value) => setFormValues((previous) => ({ ...previous, [key]: value }))} /></div>
                 {deliveryFields}
               </>
             ) : (
@@ -1751,7 +1751,7 @@ const Sales = ({ token, onLogout, embedded = false, defaultTab = 'orders', hasPe
                 {salespersonField}
                 <FormField field={{ key: 'warehouse_id', label: 'Warehouse', type: 'searchable-select', required: true, placeholder: 'Select warehouse', searchPlaceholder: 'Search warehouses...' }} value={formValues.warehouse_id == null ? '' : String(formValues.warehouse_id)} error={formErrors.warehouse_id} onChange={setFormField} options={warehouseOptions} />
                 <FormField field={{ key: 'invoice_date', label: 'Invoice Date', type: 'date' }} value={formValues.invoice_date} error={formErrors.invoice_date} onChange={(key, value) => setFormValues((previous) => ({ ...previous, [key]: value }))} />
-                <FormField field={{ key: 'remark', label: 'Remark', type: 'textarea' }} value={formValues.remark} error={formErrors.remark} onChange={(key, value) => setFormValues((previous) => ({ ...previous, [key]: value }))} />
+                <div className="sales-remark-cell"><FormField field={{ key: 'remark', label: 'Remark', type: 'textarea' }} value={formValues.remark} error={formErrors.remark} onChange={(key, value) => setFormValues((previous) => ({ ...previous, [key]: value }))} /></div>
                 {deliveryFields}
               </>
             )}

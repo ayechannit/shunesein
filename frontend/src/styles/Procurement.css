@@ -664,3 +664,11 @@
 .procurement-summary.route-cash-diff {
   margin-top: 12px;
 }
+
+/* Sale order / invoice header: Remark is two rows tall and the grid packs
+   densely, so "Needs delivery" always fills the free cell next to or under
+   Remark's neighbour instead of starting a lonely row of its own - whether
+   Remark lands in the left column (sale order, open route trips) or the
+   right one (plain invoice). */
+.sales-form-grid { grid-auto-flow: row dense; }
+.sales-remark-cell { grid-row: span 2; }
