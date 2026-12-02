@@ -4,6 +4,7 @@ const recordStockTransaction = require('../utils/stockLogger');
 const HttpError = require('../utils/HttpError');
 const { postInventoryVarianceEntry, reverseJournalEntries } = require('../utils/journalPoster');
 const { todayUtcIsoDate } = require('../utils/dateUtils');
+const { getWarehouseScope, assertWarehouseAccess, warehouseCondition } = require('../utils/warehouseAccess');
 
 const ALLOWED_SORT = {
   production_batches: ['id', 'batch_number', 'start_date', 'end_date', 'status', 'created_at'],
@@ -34,6 +35,31 @@ const validateProductTypes = async (client, productIds, expectedTypeName) => {
   }
 };
 
+// Warehouse access (migration 040). A production batch has no warehouse of its
+// own - each line does (raw materials taken from, finished goods put into) - so
+// a restricted user sees a batch when any line touches one of their warehouses.
+// A raw-material line with no warehouse keeps the batch visible.
+const batchWarehouseCondition = (scope, batchIdColumn, params) => {
+  const rawCondition = warehouseCondition(scope, 'prm.warehouse_id', params);
+  if (!rawCondition) return '';
+  return `(EXISTS (SELECT 1 FROM production_raw_materials prm WHERE prm.batch_id = ${batchIdColumn} AND (prm.warehouse_id IS NULL OR ${rawCondition}))
+    OR EXISTS (SELECT 1 FROM production_finished_goods pfg WHERE pfg.batch_id = ${batchIdColumn} AND pfg.warehouse_id = ANY($${params.length}::int[])))`;
+};
+
+// Warehouses a saved batch takes raw materials from - editing, deleting or
+// moving it through its status flow needs all of them.
+const storedRawMaterialWarehouses = async (queryable, batchId) => {
+  const result = await queryable.query('SELECT warehouse_id FROM production_raw_materials WHERE batch_id = $1', [batchId]);
+  return result.rows.map((row) => row.warehouse_id);
+};
+
+// A transfer is visible from either end, so the receiving branch sees what's
+// coming in (only the sending side may create/edit it - see createTransfer).
+const transferWarehouseCondition = (scope, params) => {
+  const fromCondition = warehouseCondition(scope, 'st.from_warehouse_id', params);
+  return fromCondition ? `(${fromCondition} OR st.to_warehouse_id = ANY($${params.length}::int[]))` : '';
+};
+
 class InventoryController {
   // --- Production Batches ---
   getAllBatches = async (req, res) => {
@@ -44,6 +70,8 @@ class InventoryController {
       const offset = (page - 1) * limit;
       let whereClause = search ? 'WHERE batch_number ILIKE $1' : '';
       let params = search ? [`%${search}%`] : [];
+      const scopeCondition = batchWarehouseCondition(await getWarehouseScope(req), 'production_batches.id', params);
+      if (scopeCondition) whereClause += whereClause ? ` AND ${scopeCondition}` : `WHERE ${scopeCondition}`;
       const safeSortBy = sanitizeSort('production_batches', sortBy, 'start_date');
       const safeOrder = String(order).toUpperCase() === 'ASC' ? 'ASC' : 'DESC';
 
@@ -58,9 +86,12 @@ class InventoryController {
   getBatchById = async (req, res) => {
     try {
       const { id } = req.params;
+      const params = [id];
+      const scopeCondition = batchWarehouseCondition(await getWarehouseScope(req), 'pb.id', params);
+      // Another warehouse's batch reads as not found (migration 040).
       const batchResult = await db.query(
-        `SELECT pb.*, u.full_name as created_by_name FROM production_batches pb LEFT JOIN users u ON pb.created_by = u.id WHERE pb.id = $1`,
-        [id]
+        `SELECT pb.*, u.full_name as created_by_name FROM production_batches pb LEFT JOIN users u ON pb.created_by = u.id WHERE pb.id = $1${scopeCondition ? ` AND ${scopeCondition}` : ''}`,
+        params
       );
       if (batchResult.rows.length === 0) return res.status(404).json({ error: 'Production batch not found' });
 
@@ -96,6 +127,8 @@ class InventoryController {
 
     try {
       const batch = await db.withTransaction(async (client) => {
+        // Raw materials may only come from the user's own warehouses (migration 040).
+        await assertWarehouseAccess(req, raw_materials.map((item) => item.warehouse_id));
         await validateProductTypes(client, raw_materials.map((item) => item.product_id), 'Raw Material');
 
         const batchResult = await client.query(
@@ -143,6 +176,8 @@ class InventoryController {
       if (existing.rows[0].status !== 'pending') {
         return res.status(400).json({ error: 'Only pending batches can be edited' });
       }
+      // Both the saved and the new raw-material warehouses (migration 040).
+      await assertWarehouseAccess(req, await storedRawMaterialWarehouses(db, id), raw_materials.map((item) => item.warehouse_id));
 
       const batch = await db.withTransaction(async (client) => {
         await validateProductTypes(client, raw_materials.map((item) => item.product_id), 'Raw Material');
@@ -185,13 +220,14 @@ class InventoryController {
       if (existing.rows[0].status !== 'pending') {
         return res.status(400).json({ error: 'Only pending batches can be deleted' });
       }
+      await assertWarehouseAccess(req, await storedRawMaterialWarehouses(db, id));
 
       await db.query('DELETE FROM production_batches WHERE id = $1', [id]);
       await logAction(req.user.id, 'DELETE', 'production_batches', id, existing.rows[0], null);
 
       res.json({ message: 'Production batch deleted successfully' });
     } catch (error) {
-      res.status(500).json({ error: error.message });
+      res.status(error.statusCode || 500).json({ error: error.message });
     }
   };
 
@@ -219,6 +255,15 @@ class InventoryController {
         if (!allowedNext.includes(status)) {
           throw new HttpError(400, `Cannot move a ${oldStatus} batch to ${status}.`);
         }
+
+        // Every status change moves (or reverses) stock in the raw-material
+        // warehouses; completing also puts finished goods into the warehouses
+        // picked now - the user needs all of them (migration 040).
+        await assertWarehouseAccess(
+          req,
+          await storedRawMaterialWarehouses(client, id),
+          status === 'completed' && Array.isArray(finished_goods) ? finished_goods.map((item) => item.warehouse_id) : []
+        );
 
         if (status === 'in_progress') {
           const rawMaterials = await client.query('SELECT * FROM production_raw_materials WHERE batch_id = $1', [id]);
@@ -320,6 +365,8 @@ class InventoryController {
       const offset = (page - 1) * limit;
       let whereClause = search ? 'WHERE st.transfer_number ILIKE $1' : '';
       let params = search ? [`%${search}%`] : [];
+      const scopeCondition = transferWarehouseCondition(await getWarehouseScope(req), params);
+      if (scopeCondition) whereClause += whereClause ? ` AND ${scopeCondition}` : `WHERE ${scopeCondition}`;
       const safeSortBy = sanitizeSort('stock_transfers', sortBy, 'date');
       const safeOrder = String(order).toUpperCase() === 'ASC' ? 'ASC' : 'DESC';
 
@@ -342,14 +389,16 @@ class InventoryController {
   getTransferById = async (req, res) => {
     try {
       const { id } = req.params;
+      const params = [id];
+      const scopeCondition = transferWarehouseCondition(await getWarehouseScope(req), params);
       const transferResult = await db.query(
         `SELECT st.*, fw.name as from_warehouse_name, tw.name as to_warehouse_name, u.full_name as created_by_name
          FROM stock_transfers st
          LEFT JOIN warehouses fw ON st.from_warehouse_id = fw.id
          LEFT JOIN warehouses tw ON st.to_warehouse_id = tw.id
          LEFT JOIN users u ON st.created_by = u.id
-         WHERE st.id = $1`,
-        [id]
+         WHERE st.id = $1${scopeCondition ? ` AND ${scopeCondition}` : ''}`,
+        params
       );
       if (transferResult.rows.length === 0) return res.status(404).json({ error: 'Stock transfer not found' });
 
@@ -374,6 +423,9 @@ class InventoryController {
 
     try {
       const transfer = await db.withTransaction(async (client) => {
+        // Only the sending warehouse must be the user's (migration 040) - the
+        // destination can be any warehouse, e.g. a branch returning stock to main.
+        await assertWarehouseAccess(req, from_warehouse_id);
         const transferResult = await client.query(
           'INSERT INTO stock_transfers (transfer_number, from_warehouse_id, to_warehouse_id, date, remark, created_by, status) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *',
           [transfer_number, from_warehouse_id, to_warehouse_id, date, remark, req.user.id, 'pending']
@@ -387,7 +439,7 @@ class InventoryController {
       });
 
       res.status(201).json(transfer);
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
   };
 
   // Update Stock Transfer - only while still 'pending' or 'approved' (before
@@ -412,6 +464,8 @@ class InventoryController {
       if (!['pending', 'approved'].includes(existing.rows[0].status)) {
         return res.status(400).json({ error: 'Only pending or approved transfers can be edited' });
       }
+      // Sending side only, both as saved and as edited (migration 040).
+      await assertWarehouseAccess(req, existing.rows[0].from_warehouse_id, from_warehouse_id);
 
       const transfer = await db.withTransaction(async (client) => {
         const updateResult = await client.query(
@@ -431,7 +485,7 @@ class InventoryController {
 
       res.json({ message: 'Stock transfer updated successfully', data: transfer });
     } catch (error) {
-      res.status(500).json({ error: error.message });
+      res.status(error.statusCode || 500).json({ error: error.message });
     }
   };
 
@@ -446,13 +500,14 @@ class InventoryController {
       if (!['pending', 'approved'].includes(existing.rows[0].status)) {
         return res.status(400).json({ error: 'Only pending or approved transfers can be deleted' });
       }
+      await assertWarehouseAccess(req, existing.rows[0].from_warehouse_id);
 
       await db.query('DELETE FROM stock_transfers WHERE id = $1', [id]);
       await logAction(req.user.id, 'DELETE', 'stock_transfers', id, existing.rows[0], null);
 
       res.json({ message: 'Stock transfer deleted successfully' });
     } catch (error) {
-      res.status(500).json({ error: error.message });
+      res.status(error.statusCode || 500).json({ error: error.message });
     }
   };
 
@@ -484,6 +539,11 @@ class InventoryController {
         if (!allowedNext.includes(status)) {
           throw new HttpError(400, `Cannot move a ${oldStatus} transfer to ${status}.`);
         }
+
+        // Each step belongs to one end (migration 040): approving and
+        // 'received' (stock leaves the source) are the sending warehouse's;
+        // 'completed' (stock arrives) is the destination's.
+        await assertWarehouseAccess(req, status === 'completed' ? oldTransfer.to_warehouse_id : oldTransfer.from_warehouse_id);
 
         const items = await client.query('SELECT * FROM stock_transfer_items WHERE transfer_id = $1', [id]);
 
@@ -533,6 +593,9 @@ class InventoryController {
       const offset = (page - 1) * limit;
       let whereClause = search ? 'WHERE sa.adjustment_number ILIKE $1' : '';
       let params = search ? [`%${search}%`] : [];
+      // Only the user's warehouses (migration 040); one with no warehouse stays visible.
+      const scopeCondition = warehouseCondition(await getWarehouseScope(req), 'sa.warehouse_id', params);
+      if (scopeCondition) whereClause += `${whereClause ? ' AND' : 'WHERE'} (sa.warehouse_id IS NULL OR ${scopeCondition})`;
       const safeSortBy = sanitizeSort('stock_adjustments', sortBy, 'date');
       const safeOrder = String(order).toUpperCase() === 'ASC' ? 'ASC' : 'DESC';
 
@@ -554,13 +617,15 @@ class InventoryController {
   getAdjustmentById = async (req, res) => {
     try {
       const { id } = req.params;
+      const params = [id];
+      const scopeCondition = warehouseCondition(await getWarehouseScope(req), 'sa.warehouse_id', params);
       const adjustmentResult = await db.query(
         `SELECT sa.*, w.name as warehouse_name, u.full_name as created_by_name
          FROM stock_adjustments sa
          LEFT JOIN warehouses w ON sa.warehouse_id = w.id
          LEFT JOIN users u ON sa.created_by = u.id
-         WHERE sa.id = $1`,
-        [id]
+         WHERE sa.id = $1${scopeCondition ? ` AND (sa.warehouse_id IS NULL OR ${scopeCondition})` : ''}`,
+        params
       );
       if (adjustmentResult.rows.length === 0) return res.status(404).json({ error: 'Stock adjustment not found' });
 
@@ -585,6 +650,7 @@ class InventoryController {
 
     try {
       const adjustment = await db.withTransaction(async (client) => {
+        await assertWarehouseAccess(req, warehouse_id);
         const adjResult = await client.query(
           'INSERT INTO stock_adjustments (adjustment_number, warehouse_id, date, reason, created_by) VALUES ($1, $2, $3, $4, $5) RETURNING *',
           [adjustment_number, warehouse_id, date, reason, req.user.id]
@@ -668,6 +734,7 @@ class InventoryController {
       if (existing.rows[0].warehouse_id !== warehouse_id) {
         return res.status(400).json({ error: 'Changing the warehouse on an existing adjustment is not supported - delete and recreate it instead' });
       }
+      await assertWarehouseAccess(req, existing.rows[0].warehouse_id, warehouse_id);
 
       const adjustment = await db.withTransaction(async (client) => {
         const oldItemsResult = await client.query('SELECT product_id, quantity FROM stock_adjustment_items WHERE adjustment_id = $1', [id]);
@@ -763,6 +830,7 @@ class InventoryController {
           throw new HttpError(404, 'Stock adjustment not found');
         }
         const adjustmentRecord = existingResult.rows[0];
+        await assertWarehouseAccess(req, adjustmentRecord.warehouse_id);
 
         const itemsResult = await client.query('SELECT product_id, quantity FROM stock_adjustment_items WHERE adjustment_id = $1', [id]);
         for (const item of itemsResult.rows) {
@@ -810,6 +878,7 @@ class InventoryController {
       if (!warehouse_id) {
         return res.status(400).json({ error: 'warehouse_id is required' });
       }
+      await assertWarehouseAccess(req, warehouse_id);
       const result = await db.query(
         `SELECT p.id as product_id, p.name as product_name, p.product_code, COALESCE(sl.quantity, 0) as quantity
          FROM products p
@@ -818,6 +887,17 @@ class InventoryController {
          ORDER BY p.name`,
         [warehouse_id]
       );
+      res.json(result.rows);
+    } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
+  };
+
+  // Every warehouse (id + name only) for the transfer form's "To" picker.
+  // A transfer's destination may be any warehouse - e.g. a branch sending
+  // stock back to main - while the "From" picker stays limited to the user's
+  // own warehouses (migration 040), so this deliberately skips that scope.
+  getTransferDestinations = async (req, res) => {
+    try {
+      const result = await db.query('SELECT id, name FROM warehouses ORDER BY name');
       res.json(result.rows);
     } catch (error) { res.status(500).json({ error: error.message }); }
   };

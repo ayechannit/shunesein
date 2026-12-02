@@ -8,6 +8,7 @@ const HttpError = require('../utils/HttpError');
 const { roleHasPermission } = require('../middleware/auth');
 const { MANAGE_STOCK } = require('../utils/permissions');
 const openingStock = require('../utils/openingStock');
+const { getWarehouseScope } = require('../utils/warehouseAccess');
 const logAction = require('../utils/auditLogger');
 const { calculateSellingPrice } = require('../utils/pricing');
 
@@ -189,6 +190,17 @@ class MasterDataController {
   constructor(tableName, searchFields = ['name']) {
     this.tableName = tableName;
     this.searchFields = searchFields;
+    // Optional row-level read limit: async (req, params) => SQL condition on
+    // this table's own columns (or '' for none), pushing its values onto
+    // params. Applied to list, get-one and CSV export. Used by warehouses to
+    // show each user only the warehouses assigned to them (migration 040).
+    this.readScope = null;
+    // Optional async (req, createdRow) => void, run after a successful create.
+    this.afterCreate = null;
+  }
+
+  async readScopeCondition(req, params) {
+    return this.readScope ? (await this.readScope(req, params)) || '' : '';
   }
 
   static async getAllowedColumns(tableName) {
@@ -524,6 +536,7 @@ class MasterDataController {
 
       const result = await db.query(query, values);
       await logAction(req.user?.id, 'CREATE', this.tableName, result.rows[0].id, null, result.rows[0]);
+      if (this.afterCreate) await this.afterCreate(req, result.rows[0]);
       res.status(201).json(result.rows[0]);
     } catch (error) {
       MasterDataController.sendWriteError(res, error);
@@ -571,6 +584,9 @@ class MasterDataController {
         conditions.push(`${quoteIdentifier(field)} = $${params.length}`);
       });
 
+      const scopeCondition = await this.readScopeCondition(req, params);
+      if (scopeCondition) conditions.push(scopeCondition);
+
       const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
 
       const dataQuery = `
@@ -604,7 +620,12 @@ class MasterDataController {
       const { id } = req.params;
       const allowedColumns = await MasterDataController.getAllowedColumns(this.tableName);
       const selectClause = MasterDataController.buildSelectClause(this.tableName, allowedColumns);
-      const result = await db.query(`SELECT ${selectClause} FROM ${quoteIdentifier(this.tableName)} WHERE ${quoteIdentifier('id')} = $1`, [id]);
+      const params = [id];
+      const scopeCondition = await this.readScopeCondition(req, params);
+      const result = await db.query(
+        `SELECT ${selectClause} FROM ${quoteIdentifier(this.tableName)} WHERE ${quoteIdentifier('id')} = $1${scopeCondition ? ` AND ${scopeCondition}` : ''}`,
+        params
+      );
       if (result.rows.length === 0) return res.status(404).json({ message: 'Not found' });
       res.json(result.rows[0]);
     } catch (error) {
@@ -620,7 +641,14 @@ class MasterDataController {
       const allowedColumns = await MasterDataController.getAllowedColumns(this.tableName);
       const selectClause = MasterDataController.buildSelectClause(this.tableName, allowedColumns);
 
-      const oldResult = await db.query(`SELECT ${selectClause} FROM ${quoteIdentifier(this.tableName)} WHERE ${quoteIdentifier('id')} = $1`, [id]);
+      // readScope applies to edits too: a record outside it (e.g. a warehouse
+      // the user isn't assigned to, migration 040) reads as not found.
+      const oldParams = [id];
+      const oldScope = await this.readScopeCondition(req, oldParams);
+      const oldResult = await db.query(
+        `SELECT ${selectClause} FROM ${quoteIdentifier(this.tableName)} WHERE ${quoteIdentifier('id')} = $1${oldScope ? ` AND ${oldScope}` : ''}`,
+        oldParams
+      );
       if (oldResult.rows.length === 0) return res.status(404).json({ message: 'Not found' });
       const oldRecord = oldResult.rows[0];
 
@@ -662,7 +690,13 @@ class MasterDataController {
       const allowedColumns = await MasterDataController.getAllowedColumns(this.tableName);
       const selectClause = MasterDataController.buildSelectClause(this.tableName, allowedColumns);
 
-      const oldResult = await db.query(`SELECT ${selectClause} FROM ${quoteIdentifier(this.tableName)} WHERE ${quoteIdentifier('id')} = $1`, [id]);
+      // Same readScope rule as update - can't delete what you can't see.
+      const oldParams = [id];
+      const oldScope = await this.readScopeCondition(req, oldParams);
+      const oldResult = await db.query(
+        `SELECT ${selectClause} FROM ${quoteIdentifier(this.tableName)} WHERE ${quoteIdentifier('id')} = $1${oldScope ? ` AND ${oldScope}` : ''}`,
+        oldParams
+      );
       if (oldResult.rows.length === 0) return res.status(404).json({ message: 'Not found' });
       const oldRecord = oldResult.rows[0];
 
@@ -709,14 +743,20 @@ class MasterDataController {
       const excludedColumns = exportExcludedColumns[this.tableName] || [];
       const exportColumns = allowedColumns.filter((column) => !excludedColumns.includes(column));
       const selectClause = MasterDataController.buildSelectClause(this.tableName, exportColumns);
-      const result = await db.query(`SELECT ${selectClause} FROM ${quoteIdentifier(this.tableName)}`);
+      const exportParams = [];
+      const exportScope = await this.readScopeCondition(req, exportParams);
+      const result = await db.query(
+        `SELECT ${selectClause} FROM ${quoteIdentifier(this.tableName)}${exportScope ? ` WHERE ${exportScope}` : ''}`,
+        exportParams
+      );
       let fields = exportColumns;
       let rows = result.rows;
       // Products also export current stock, one "stock: <warehouse>" column per
       // warehouse, so the file can be edited and imported back (import SETS
       // stock to these numbers - see utils/openingStock.js).
       if (this.tableName === 'products') {
-        const warehouses = await openingStock.loadWarehouses(db);
+        // Only the user's own warehouses' stock (migration 040).
+        const warehouses = await openingStock.loadWarehouses(db, await getWarehouseScope(req));
         const matrix = await openingStock.loadStockMatrix(db);
         // Product type by name ("Raw Material" / "Finished Goods") instead of its
         // id; the old unused product_type text column is replaced by it.
@@ -852,6 +892,8 @@ class MasterDataController {
             openingDate = openingStock.normalizeOpeningDate(req.body?.opening_date);
             // Validate every cell up front so a bad number fails before anything is written.
             results.forEach((row, index) => stockColumns.forEach(({ header }) => openingStock.parseQuantity(row[header], index + 2, header)));
+            // No setting stock in a warehouse the user isn't assigned to (migration 040).
+            openingStock.assertStockColumnsAllowed(results, stockColumns, await getWarehouseScope(req));
             const hasStockValues = results.some((row) => stockColumns.some(({ header }) => String(row[header] ?? '').trim() !== ''));
             if (hasStockValues && !(await roleHasPermission(req.user?.role_id, MANAGE_STOCK))) {
               throw new HttpError(403, 'This file sets opening stock, which needs the stock adjustment permission. Clear the "stock:" columns or ask an Owner to import it.');
@@ -1067,7 +1109,7 @@ class MasterDataController {
 
       // Products: one opening-stock column per warehouse (example qty in the first).
       if (this.tableName === 'products') {
-        const warehouses = await openingStock.loadWarehouses(db);
+        const warehouses = await openingStock.loadWarehouses(db, await getWarehouseScope(req));
         warehouses.forEach((warehouse, index) => {
           const header = labelHeader(openingStock.stockColumnName(warehouse), false);
           fields.push(header);

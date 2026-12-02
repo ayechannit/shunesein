@@ -1,6 +1,7 @@
 const db = require('../config/db');
 const { todayUtcIsoDate, resolveDateRange, resolvePreviousRange } = require('../utils/dateUtils');
 const { customerAreaFilter } = require('../utils/customerArea');
+const { getWarehouseScope, assertWarehouseAccess, warehouseCondition } = require('../utils/warehouseAccess');
 
 const ALLOWED_MOVEMENT_SORT = ['created_at', 'transaction_type', 'quantity_change'];
 const AGING_BUCKETS_SQL = `
@@ -95,9 +96,9 @@ const computeProfitLossSummary = async (from, to) => {
 // figures worth comparing period-over-period, not the full by_product/
 // by_customer/by_supplier breakdown (re-running that for a second period
 // the user didn't ask to see in detail would be wasted work).
-const computeSalesTotalsOnly = async (from, to, query = {}) => {
-  const F = salesInvoiceFilters(query);
-  const F0 = salesInvoiceFilters(query, '');
+const computeSalesTotalsOnly = async (from, to, query = {}, scope = null) => {
+  const F = salesInvoiceFilters(query, 'inv.', scope);
+  const F0 = salesInvoiceFilters(query, '', scope);
   const [totals, costResult] = await Promise.all([
     db.query(
       `SELECT COUNT(*) as invoice_count, COALESCE(SUM(total_amount - discount_amount), 0) as net_sales
@@ -132,7 +133,9 @@ const computePurchaseTotalsOnly = async (from, to) => {
 // reports (Sales Summary, Sales by Category, Salesperson Performance). The
 // date range is always $1/$2, so these continue from $3. prefix is the
 // sales_invoices alias in the query ('inv.') or '' for an unaliased table.
-const salesInvoiceFilters = (query, prefix = 'inv.') => {
+// scope (from getWarehouseScope, migration 040) limits to the user's
+// warehouses; callers that leave it out (null) are unrestricted as before.
+const salesInvoiceFilters = (query, prefix = 'inv.', scope = null) => {
   const clauses = [];
   const params = [];
   const add = (column, raw) => {
@@ -144,6 +147,10 @@ const salesInvoiceFilters = (query, prefix = 'inv.') => {
   add('customer_id', query.customer_id);
   add('warehouse_id', query.warehouse_id);
   add('route_trip_id', query.route_trip_id);
+  if (scope !== null) {
+    params.push(scope);
+    clauses.push(` AND ${prefix}warehouse_id = ANY($${params.length + 2}::int[])`);
+  }
   const area = customerAreaFilter(query, `${prefix}customer_id`, params.length + 3);
   return { sql: clauses.join('') + area.sql, params: [...params, ...area.params] };
 };
@@ -189,6 +196,15 @@ const listAreas = (levelKey, query) => {
   );
 };
 // Customers without a township yet still show, as one "Not set" row.
+// Stock reports show only the user's warehouses (migration 040): a requested
+// warehouse filter they aren't assigned to is a 403, and the rows are
+// limited to their warehouses. Returns an SQL condition ('' = unrestricted),
+// pushing its parameter onto params.
+const scopeToWarehouses = async (req, column, params, ...requestedIds) => {
+  await assertWarehouseAccess(req, ...requestedIds);
+  return warehouseCondition(await getWarehouseScope(req), column, params);
+};
+
 const AREA_CUSTOMER_JOINS = `
   LEFT JOIN townships t ON t.id = c.township_id
   LEFT JOIN cities ci ON ci.id = t.city_id
@@ -202,8 +218,11 @@ class ReportController {
   getCurrentStock = async (req, res) => {
     try {
       const { warehouse_id } = req.query;
-      const whereClause = warehouse_id ? 'WHERE sl.warehouse_id = $1' : '';
       const params = warehouse_id ? [warehouse_id] : [];
+      const conditions = warehouse_id ? ['sl.warehouse_id = $1'] : [];
+      const scopeCondition = await scopeToWarehouses(req, 'sl.warehouse_id', params, warehouse_id);
+      if (scopeCondition) conditions.push(scopeCondition);
+      const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
       const query = `
         SELECT p.name as product_name, p.product_code, p.unit, w.name as warehouse_name,
                sl.quantity, p.cost_price, (sl.quantity * p.cost_price) as stock_value
@@ -219,13 +238,15 @@ class ReportController {
         items,
         total_value: items.reduce((sum, row) => sum + row.stock_value, 0),
       });
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
   };
 
   // Low Stock Report - includes the estimated cost to restock every
   // shortfall to its minimum level, so this doubles as a reorder budget.
   getLowStock = async (req, res) => {
     try {
+      const params = [];
+      const scopeCondition = await scopeToWarehouses(req, 'sl.warehouse_id', params);
       const query = `
         SELECT p.name as product_name, p.product_code, p.unit, p.min_stock_level, w.name as warehouse_name, sl.quantity,
                p.cost_price, (p.min_stock_level - sl.quantity) as shortfall,
@@ -233,10 +254,10 @@ class ReportController {
         FROM stock_levels sl
         JOIN products p ON sl.product_id = p.id
         JOIN warehouses w ON sl.warehouse_id = w.id
-        WHERE p.min_stock_level > 0 AND sl.quantity <= p.min_stock_level
+        WHERE p.min_stock_level > 0 AND sl.quantity <= p.min_stock_level${scopeCondition ? ` AND ${scopeCondition}` : ''}
         ORDER BY (p.min_stock_level - sl.quantity) DESC
       `;
-      const result = await db.query(query);
+      const result = await db.query(query, params);
       const items = result.rows.map((row) => ({
         ...row,
         cost_price: toNumber(row.cost_price),
@@ -244,7 +265,7 @@ class ReportController {
         reorder_value: toNumber(row.reorder_value),
       }));
       res.json({ items, total_reorder_value: items.reduce((sum, row) => sum + row.reorder_value, 0) });
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
   };
 
   // Stock Movement Report - every raw in/out transaction, filterable, paginated.
@@ -268,6 +289,8 @@ class ReportController {
       if (transaction_type) { params.push(transaction_type); conditions.push(`st.transaction_type = $${params.length}`); }
       if (from) { params.push(from); conditions.push(`st.created_at >= $${params.length}`); }
       if (to) { params.push(`${to} 23:59:59`); conditions.push(`st.created_at <= $${params.length}`); }
+      const scopeCondition = await scopeToWarehouses(req, 'st.warehouse_id', params, warehouse_id);
+      if (scopeCondition) conditions.push(scopeCondition);
       const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
 
       // reference_id alone ("#42") doesn't say what document it points to -
@@ -297,7 +320,7 @@ class ReportController {
       const [dataResult, countResult] = await Promise.all([db.query(dataQuery, params), db.query(countQuery, params)]);
       const data = dataResult.rows.map((row) => ({ ...row, cost_price: toNumber(row.cost_price), value_change: toNumber(row.value_change) }));
       res.json({ data, total: toInt(countResult.rows[0].count), page: toInt(page), limit: toInt(limit) });
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
   };
 
   // Purchase Summary Report - a gross-to-net waterfall (discounts and tax
@@ -365,7 +388,7 @@ class ReportController {
         previous,
         change: previous ? { net_amount_percent: percentChange(netAmount, previous.net_amount) } : null,
       });
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
   };
 
   // Daily/Monthly Production Report - output valued at each finished good's
@@ -490,7 +513,7 @@ class ReportController {
         yield_by_period: yieldByPeriod,
         total_input_cost: yieldByPeriod.reduce((sum, row) => sum + row.input_cost, 0),
       });
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
   };
 
   // Sales Summary Report - a gross-to-net waterfall plus breakdowns by
@@ -500,8 +523,11 @@ class ReportController {
   getSalesSummary = async (req, res) => {
     try {
       const { from, to } = resolveDateRange(req.query.startDate || req.query.from, req.query.endDate || req.query.to);
-      const F = salesInvoiceFilters(req.query);
-      const F0 = salesInvoiceFilters(req.query, '');
+      // Only invoices from the user's warehouses (migration 040).
+      await assertWarehouseAccess(req, req.query.warehouse_id);
+      const scope = await getWarehouseScope(req);
+      const F = salesInvoiceFilters(req.query, 'inv.', scope);
+      const F0 = salesInvoiceFilters(req.query, '', scope);
 
       const [totals, byProduct, byCustomer, byCustomerCost] = await Promise.all([
         db.query(
@@ -588,7 +614,7 @@ class ReportController {
       let previous = null;
       if (req.query.compare === 'true') {
         const prevRange = resolvePreviousRange(from, to);
-        previous = { ...(await computeSalesTotalsOnly(prevRange.from, prevRange.to, req.query)), from: prevRange.from, to: prevRange.to };
+        previous = { ...(await computeSalesTotalsOnly(prevRange.from, prevRange.to, req.query, scope)), from: prevRange.from, to: prevRange.to };
       }
 
       res.json({
@@ -612,7 +638,7 @@ class ReportController {
           ? { net_sales_percent: percentChange(netSales, previous.net_sales), gross_margin_percent_change: percentChange(grossMargin, previous.gross_margin) }
           : null,
       });
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
   };
 
   // Customer/Supplier Outstanding Report - a proper Accounts Receivable /
@@ -726,7 +752,7 @@ class ReportController {
           total_deposit_available: totalDepositAvailable,
         },
       });
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
   };
 
   // Profit & Loss Report - a standard multi-step statement: Net Sales, COGS,
@@ -762,7 +788,7 @@ class ReportController {
             }
           : null,
       });
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
   };
 
   // Tax/VAT Summary - tax collected on sales vs. tax paid on purchases, both
@@ -813,7 +839,7 @@ class ReportController {
           net_tax_payable: toNumber(row.sales_tax_collected) - toNumber(row.purchase_tax_paid),
         })),
       });
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
   };
 
   // Expense Report - a standalone, filterable view over every income/expense
@@ -866,7 +892,7 @@ class ReportController {
         total_expense: totalExpense,
         net: totalIncome - totalExpense,
       });
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
   };
 
   // Customer Statement of Account - a running ledger of invoices (debits)
@@ -931,7 +957,7 @@ class ReportController {
         closing_balance: runningBalance,
         entries,
       });
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
   };
 
   // Supplier Statement of Account - the same running ledger as
@@ -995,7 +1021,7 @@ class ReportController {
         closing_balance: runningBalance,
         entries,
       });
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
   };
 
   // Sales Order Backlog - orders not yet delivered or cancelled, with what's
@@ -1040,7 +1066,7 @@ class ReportController {
         total_invoiced_amount: items.reduce((sum, row) => sum + row.invoiced_amount, 0),
         total_open_amount: items.reduce((sum, row) => sum + row.open_amount, 0),
       });
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
   };
 
   // Open Purchase Orders - orders not yet received or cancelled, with what's
@@ -1084,7 +1110,7 @@ class ReportController {
         total_received_amount: items.reduce((sum, row) => sum + row.received_amount, 0),
         total_open_amount: items.reduce((sum, row) => sum + row.open_amount, 0),
       });
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
   };
 
   // Inventory Valuation Summary - Current Stock rolled up by category and by
@@ -1093,8 +1119,11 @@ class ReportController {
   getInventoryValuation = async (req, res) => {
     try {
       const { warehouse_id } = req.query;
-      const whereClause = warehouse_id ? 'WHERE sl.warehouse_id = $1' : '';
       const params = warehouse_id ? [warehouse_id] : [];
+      const conditions = warehouse_id ? ['sl.warehouse_id = $1'] : [];
+      const scopeCondition = await scopeToWarehouses(req, 'sl.warehouse_id', params, warehouse_id);
+      if (scopeCondition) conditions.push(scopeCondition);
+      const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
 
       const [byCategory, byWarehouse] = await Promise.all([
         db.query(
@@ -1129,7 +1158,7 @@ class ReportController {
         by_warehouse: byWarehouseRows,
         total_value: byWarehouseRows.reduce((sum, row) => sum + row.total_value, 0),
       });
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
   };
 
   // Slow-Moving / Dead Stock - products still on hand that haven't moved (no
@@ -1142,6 +1171,8 @@ class ReportController {
       const conditions = ['sl.quantity > 0'];
       const params = [days];
       if (warehouse_id) { params.push(warehouse_id); conditions.push(`sl.warehouse_id = $${params.length}`); }
+      const scopeCondition = await scopeToWarehouses(req, 'sl.warehouse_id', params, warehouse_id);
+      if (scopeCondition) conditions.push(scopeCondition);
       const whereClause = `WHERE ${conditions.join(' AND ')}`;
 
       const query = `
@@ -1172,7 +1203,7 @@ class ReportController {
       }));
 
       res.json({ threshold_days: days, items, total_value: items.reduce((sum, row) => sum + row.stock_value, 0) });
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
   };
 
   // ABC Analysis - ranks products by revenue contribution over the date
@@ -1217,7 +1248,7 @@ class ReportController {
       });
 
       res.json({ from, to, items, total_revenue: totalRevenue, class_summary: classSummary });
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
   };
 
   // Stock Transfer Register - stock_transfers is fully modeled but had no
@@ -1232,6 +1263,12 @@ class ReportController {
       if (from_warehouse_id) { params.push(from_warehouse_id); conditions.push(`st.from_warehouse_id = $${params.length}`); }
       if (to_warehouse_id) { params.push(to_warehouse_id); conditions.push(`st.to_warehouse_id = $${params.length}`); }
       if (status) { params.push(status); conditions.push(`st.status = $${params.length}`); }
+      // A transfer shows when either side is one of the user's warehouses.
+      const fromScope = await scopeToWarehouses(req, 'st.from_warehouse_id', params, from_warehouse_id, to_warehouse_id);
+      if (fromScope) {
+        const toScope = warehouseCondition(await getWarehouseScope(req), 'st.to_warehouse_id', params);
+        conditions.push(`(${fromScope} OR ${toScope})`);
+      }
       const whereClause = `WHERE ${conditions.join(' AND ')}`;
 
       const result = await db.query(
@@ -1257,7 +1294,7 @@ class ReportController {
       }));
 
       res.json({ from, to, items, transfer_count: items.length, total_value: items.reduce((sum, row) => sum + row.estimated_value, 0) });
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
   };
 
   // Stock Adjustment / Write-off Report - stock_adjustments captures a
@@ -1271,6 +1308,8 @@ class ReportController {
       const params = [from, to];
       if (warehouse_id) { params.push(warehouse_id); conditions.push(`sa.warehouse_id = $${params.length}`); }
       if (type) { params.push(type); conditions.push(`sai.type = $${params.length}`); }
+      const scopeCondition = await scopeToWarehouses(req, 'sa.warehouse_id', params, warehouse_id);
+      if (scopeCondition) conditions.push(scopeCondition);
       const whereClause = `WHERE ${conditions.join(' AND ')}`;
 
       const [items, byType] = await Promise.all([
@@ -1312,7 +1351,7 @@ class ReportController {
         by_type: byType.rows.map((row) => ({ ...row, line_count: toInt(row.line_count), value_impact: toNumber(row.value_impact) })),
         total_value_impact: itemRows.reduce((sum, row) => sum + row.value_impact, 0),
       });
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
   };
 
   // PO vs. Voucher Variance - for POs with at least one linked voucher,
@@ -1362,7 +1401,7 @@ class ReportController {
         significant_variance_count: items.filter((row) => Math.abs(row.variance_percent) > 5).length,
         total_variance: items.reduce((sum, row) => sum + row.variance, 0),
       });
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
   };
 
   // Supplier Price Trend - unit price paid for one product across every
@@ -1399,7 +1438,7 @@ class ReportController {
         last_price: lastPrice,
         change_percent: percentChange(lastPrice, firstPrice),
       });
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
   };
 
   // Cash Flow Statement - inflows (customer payments received, other
@@ -1484,7 +1523,7 @@ class ReportController {
           net: toNumber(row.cash_in) - toNumber(row.cash_out),
         })),
       });
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
   };
 
   // Supplier Deposit Register - an audit list over supplier_deposits (see
@@ -1525,7 +1564,7 @@ class ReportController {
         total_used: items.reduce((sum, row) => sum + row.used_amount, 0),
         total_remaining: items.reduce((sum, row) => sum + row.remaining_amount, 0),
       });
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
   };
 
   // Fund Transfer Register - an audit list over fund_transfers (deposits,
@@ -1544,7 +1583,7 @@ class ReportController {
       );
       const items = result.rows.map((row) => ({ ...row, amount: toNumber(row.amount) }));
       res.json({ from, to, items, transfer_count: items.length, total_amount: items.reduce((sum, row) => sum + row.amount, 0) });
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
   };
 
   // Delivery Performance - deliveries tracks a status lifecycle (pending/
@@ -1581,7 +1620,7 @@ class ReportController {
         delivered_rate: total > 0 ? (delivered / total) * 100 : 0,
         failed_rate: total > 0 ? (failed / total) * 100 : 0,
       });
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
   };
 
   // Document Register - a single filterable index across every transactional
@@ -1628,7 +1667,7 @@ class ReportController {
           total_amount: items.filter((row) => row.document_type === type).reduce((sum, row) => sum + row.amount, 0),
         })),
       });
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
   };
 
   // Salesperson Performance - revenue and invoice count per rep, using the
@@ -1638,8 +1677,11 @@ class ReportController {
   getSalespersonPerformance = async (req, res) => {
     try {
       const { from, to } = resolveDateRange(req.query.from, req.query.to);
-      const F = salesInvoiceFilters(req.query);
-      const F0 = salesInvoiceFilters(req.query, '');
+      // Only invoices from the user's warehouses (migration 040).
+      await assertWarehouseAccess(req, req.query.warehouse_id);
+      const scope = await getWarehouseScope(req);
+      const F = salesInvoiceFilters(req.query, 'inv.', scope);
+      const F0 = salesInvoiceFilters(req.query, '', scope);
       const [result, unassignedResult] = await Promise.all([
         db.query(
           `SELECT u.id as salesperson_id, u.full_name as salesperson_name,
@@ -1675,7 +1717,7 @@ class ReportController {
         },
         total_net_sales: items.reduce((sum, row) => sum + row.net_sales, 0),
       });
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
   };
 
   // Supplier Performance Scorecard - on-time delivery rate (voucher's actual
@@ -1724,7 +1766,7 @@ class ReportController {
       });
 
       res.json({ from, to, items });
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
   };
 
   // Expiry Report - batches with an expiry date, from both purchased goods
@@ -1739,6 +1781,10 @@ class ReportController {
       // days is coerced through toInt above, so interpolating it into the
       // INTERVAL literal (which can't be a bound parameter) is still safe.
       const cutoffClause = days !== null ? `WHERE expiry_date <= CURRENT_DATE + INTERVAL '${days} days'` : '';
+      // Only lots received/produced into the user's warehouses (migration 040).
+      const params = [];
+      const receiptScope = await scopeToWarehouses(req, 'gri.warehouse_id', params);
+      const producedScope = warehouseCondition(await getWarehouseScope(req), 'pfg.warehouse_id', params);
 
       const result = await db.query(
         `SELECT * FROM (
@@ -1748,7 +1794,7 @@ class ReportController {
            JOIN goods_receipts gr ON gri.receipt_id = gr.id
            JOIN products p ON gri.product_id = p.id
            JOIN warehouses w ON gri.warehouse_id = w.id
-           WHERE gri.expiry_date IS NOT NULL
+           WHERE gri.expiry_date IS NOT NULL${receiptScope ? ` AND ${receiptScope}` : ''}
            UNION ALL
            SELECT 'produced', pfg.lot_number, pfg.expiry_date, p.name, p.product_code, p.unit,
                   w.name, pfg.quantity, pb.batch_number, pb.end_date::date
@@ -1756,10 +1802,11 @@ class ReportController {
            JOIN production_batches pb ON pfg.batch_id = pb.id
            JOIN products p ON pfg.product_id = p.id
            JOIN warehouses w ON pfg.warehouse_id = w.id
-           WHERE pfg.expiry_date IS NOT NULL
+           WHERE pfg.expiry_date IS NOT NULL${producedScope ? ` AND ${producedScope}` : ''}
          ) batches
          ${cutoffClause}
-         ORDER BY expiry_date ASC`
+         ORDER BY expiry_date ASC`,
+        params
       );
 
       const items = result.rows.map((row) => ({
@@ -1773,7 +1820,7 @@ class ReportController {
         expiring_soon_count: items.filter((row) => row.days_until_expiry >= 0 && row.days_until_expiry <= 30).length,
         already_expired_count: items.filter((row) => row.days_until_expiry < 0).length,
       });
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
   };
 
   // Sales Returns Report - every credit note in the period, by customer and
@@ -1783,6 +1830,8 @@ class ReportController {
     try {
       const { from, to } = resolveDateRange(req.query.from, req.query.to);
       const area = customerAreaFilter(req.query, 'sr.customer_id', 3);
+      const params = [from, to, ...area.params];
+      const scopeCondition = await scopeToWarehouses(req, 'sr.warehouse_id', params);
       const result = await db.query(
         `SELECT sr.id, sr.return_number, sr.return_date, c.name as customer_name, w.name as warehouse_name,
                 inv.invoice_number, sr.reason, sr.total_amount
@@ -1790,9 +1839,9 @@ class ReportController {
          JOIN customers c ON sr.customer_id = c.id
          JOIN warehouses w ON sr.warehouse_id = w.id
          LEFT JOIN sales_invoices inv ON sr.invoice_id = inv.id
-         WHERE sr.return_date BETWEEN $1 AND $2${area.sql}
+         WHERE sr.return_date BETWEEN $1 AND $2${area.sql}${scopeCondition ? ` AND ${scopeCondition}` : ''}
          ORDER BY sr.return_date DESC`,
-        [from, to, ...area.params]
+        params
       );
       const items = result.rows.map((row) => ({ ...row, total_amount: toNumber(row.total_amount) }));
 
@@ -1812,7 +1861,7 @@ class ReportController {
         return_count: items.length,
         total_amount: items.reduce((sum, row) => sum + row.total_amount, 0),
       });
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
   };
 
   // Purchase Returns Report - every debit note in the period, mirroring
@@ -1820,6 +1869,8 @@ class ReportController {
   getPurchaseReturnsReport = async (req, res) => {
     try {
       const { from, to } = resolveDateRange(req.query.from, req.query.to);
+      const params = [from, to];
+      const scopeCondition = await scopeToWarehouses(req, 'pr.warehouse_id', params);
       const result = await db.query(
         `SELECT pr.id, pr.return_number, pr.return_date, s.name as supplier_name, w.name as warehouse_name,
                 pv.voucher_number, pr.reason, pr.total_amount
@@ -1827,9 +1878,9 @@ class ReportController {
          JOIN suppliers s ON pr.supplier_id = s.id
          JOIN warehouses w ON pr.warehouse_id = w.id
          LEFT JOIN purchase_vouchers pv ON pr.voucher_id = pv.id
-         WHERE pr.return_date BETWEEN $1 AND $2
+         WHERE pr.return_date BETWEEN $1 AND $2${scopeCondition ? ` AND ${scopeCondition}` : ''}
          ORDER BY pr.return_date DESC`,
-        [from, to]
+        params
       );
       const items = result.rows.map((row) => ({ ...row, total_amount: toNumber(row.total_amount) }));
 
@@ -1849,7 +1900,7 @@ class ReportController {
         return_count: items.length,
         total_amount: items.reduce((sum, row) => sum + row.total_amount, 0),
       });
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
   };
 
   // Chart of Accounts - every system GL account with its net balance as of
@@ -1879,7 +1930,7 @@ class ReportController {
         return { ...row, total_debit: debit, total_credit: credit, balance: row.normal_balance === 'debit' ? debit - credit : credit - debit };
       });
       res.json({ as_of: asOf, items });
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
   };
 
   // Trial Balance - every account with activity, net balance on its normal
@@ -1915,7 +1966,7 @@ class ReportController {
       const totalCredit = items.reduce((sum, row) => sum + row.credit, 0);
 
       res.json({ as_of: asOf, items, total_debit: totalDebit, total_credit: totalCredit, balanced: Math.abs(totalDebit - totalCredit) < 0.01 });
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
   };
 
   // Balance Sheet - Assets = Liabilities + Equity as of a date. Equity =
@@ -1969,7 +2020,7 @@ class ReportController {
         total_liabilities_and_equity: totalLiabilities + totalEquity,
         balanced: Math.abs(totalAssets - (totalLiabilities + totalEquity)) < 0.01,
       });
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
   };
 
   // Journal Register - every posted entry (and its lines) in a date range,
@@ -2001,7 +2052,7 @@ class ReportController {
       }));
 
       res.json({ from, to, items, entry_count: items.length });
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
   };
 
   // Sales by Category - the same margin convention as getSalesSummary's
@@ -2016,8 +2067,13 @@ class ReportController {
       const { from, to } = resolveDateRange(req.query.from, req.query.to);
       const levelKey = resolveAreaLevel(req.query.level);
       const level = AREA_LEVELS[levelKey];
-      const F = salesInvoiceFilters(req.query);
+      // Only sales/returns from the user's warehouses (migration 040).
+      await assertWarehouseAccess(req, req.query.warehouse_id);
+      const scope = await getWarehouseScope(req);
+      const F = salesInvoiceFilters(req.query, 'inv.', scope);
       const returnsArea = customerAreaFilter(req.query, 'sr.customer_id', 3);
+      const returnsParams = [from, to, ...returnsArea.params];
+      const returnsScope = warehouseCondition(scope, 'sr.warehouse_id', returnsParams);
       const customersArea = customerAreaFilter(req.query, 'c.id', 1);
 
       const [allAreas, sales, items, returns, customers] = await Promise.all([
@@ -2048,9 +2104,9 @@ class ReportController {
           `SELECT ${level.id} AS area_id, COALESCE(SUM(sr.total_amount), 0) AS returns_amount
            FROM sales_returns sr
            JOIN customers c ON c.id = sr.customer_id ${AREA_CUSTOMER_JOINS}
-           WHERE sr.return_date BETWEEN $1 AND $2${returnsArea.sql}
+           WHERE sr.return_date BETWEEN $1 AND $2${returnsArea.sql}${returnsScope ? ` AND (sr.warehouse_id IS NULL OR ${returnsScope})` : ''}
            GROUP BY ${level.id}`,
-          [from, to, ...returnsArea.params]
+          returnsParams
         ),
         db.query(
           `SELECT ${level.id} AS area_id, ${level.cols.join(', ')}, COUNT(c.id) AS total_customers
@@ -2134,7 +2190,7 @@ class ReportController {
           margin: sum('margin'),
         },
       });
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
   };
 
   // Sales by Area & Product - which products sell where. One row per area x
@@ -2145,7 +2201,9 @@ class ReportController {
       const { from, to } = resolveDateRange(req.query.from, req.query.to);
       const levelKey = resolveAreaLevel(req.query.level);
       const level = AREA_LEVELS[levelKey];
-      const F = salesInvoiceFilters(req.query);
+      // Only invoices from the user's warehouses (migration 040).
+      await assertWarehouseAccess(req, req.query.warehouse_id);
+      const F = salesInvoiceFilters(req.query, 'inv.', await getWarehouseScope(req));
       const params = [from, to, ...F.params];
       let extra = '';
       const productId = Number(req.query.product_id);
@@ -2191,7 +2249,7 @@ class ReportController {
         total_quantity: items.reduce((sum, row) => sum + row.total_quantity, 0),
         total_revenue: items.reduce((sum, row) => sum + row.total_revenue, 0),
       });
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
   };
 
   // Outstanding by Area - unpaid customer invoices aged 0-30 / 31-60 / 61-90 /
@@ -2242,13 +2300,15 @@ class ReportController {
           total_outstanding: sum('total_outstanding'),
         },
       });
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
   };
 
   getSalesByCategory = async (req, res) => {
     try {
       const { from, to } = resolveDateRange(req.query.from, req.query.to);
-      const F = salesInvoiceFilters(req.query);
+      // Same warehouse limits as the Sales Summary (migration 040).
+      await assertWarehouseAccess(req, req.query.warehouse_id);
+      const F = salesInvoiceFilters(req.query, 'inv.', await getWarehouseScope(req));
 
       const result = await db.query(
         `SELECT COALESCE(cat.id, 0) as category_id, COALESCE(cat.name, 'Uncategorized') as category_name,
@@ -2285,7 +2345,7 @@ class ReportController {
         total_revenue: items.reduce((sum, row) => sum + row.total_revenue, 0),
         total_margin: items.reduce((sum, row) => sum + row.margin, 0),
       });
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
   };
 
   // Payment Method Analysis - how customers are actually paying.
@@ -2317,7 +2377,7 @@ class ReportController {
         items: items.map((row) => ({ ...row, percent_of_total: grandTotal > 0 ? (row.total_amount / grandTotal) * 100 : 0 })),
         total_amount: grandTotal,
       });
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
   };
 }
 

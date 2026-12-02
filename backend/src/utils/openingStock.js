@@ -10,14 +10,18 @@ const HttpError = require('./HttpError');
 const recordStockTransaction = require('./stockLogger');
 const logAction = require('./auditLogger');
 const { postJournalEntry, reverseJournalEntries, ACCOUNT_CODES } = require('./journalPoster');
+const { canUseWarehouse } = require('./warehouseAccess');
 
 const STOCK_HEADER = /^stock\s*:\s*(.+)$/i;
 const stockColumnName = (warehouse) => `stock: ${warehouse.name}`;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
-const loadWarehouses = async (queryable) => {
+// scope (from getWarehouseScope, migration 040): null = every warehouse,
+// otherwise only those ids - so a restricted user's export / sample only
+// has stock columns for the warehouses assigned to them.
+const loadWarehouses = async (queryable, scope = null) => {
   const result = await queryable.query('SELECT id, name FROM warehouses ORDER BY id');
-  return result.rows;
+  return scope === null ? result.rows : result.rows.filter((warehouse) => canUseWarehouse(scope, warehouse.id));
 };
 
 // headers -> [{ header, warehouse }]. A stock column naming a warehouse that
@@ -49,6 +53,21 @@ const resolveStockColumns = (headers, warehouses) => {
     throw new HttpError(400, `Unknown warehouse column(s): ${unknown.join(', ')}. Column names must match the warehouse name exactly - download the Sample CSV for the current list.`);
   }
   return columns;
+};
+
+// Import by a user limited to some warehouses (migration 040): a filled stock
+// cell for any other warehouse is rejected, naming it. Columns are still
+// resolved against ALL warehouses so such a column isn't misreported as an
+// unknown warehouse; blank cells in it are harmless (blank = no change).
+const assertStockColumnsAllowed = (rows, stockColumns, scope) => {
+  if (scope === null) return;
+  stockColumns.forEach(({ header, warehouse }) => {
+    if (canUseWarehouse(scope, warehouse.id)) return;
+    const filled = rows.findIndex((row) => String(row[header] ?? '').trim() !== '');
+    if (filled !== -1) {
+      throw new HttpError(403, `Row ${filled + 2}, "${header}": you are not assigned to warehouse "${warehouse.name}", so you can't set its stock. Clear that column or ask an admin to assign the warehouse to you.`);
+    }
+  });
 };
 
 // Blank -> null (no change). Accepts "1,250" style thousands separators.
@@ -339,6 +358,7 @@ module.exports = {
   stockColumnName,
   loadWarehouses,
   resolveStockColumns,
+  assertStockColumnsAllowed,
   parseQuantity,
   normalizeOpeningDate,
   applyOpeningStock,

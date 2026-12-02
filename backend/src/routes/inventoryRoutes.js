@@ -23,6 +23,8 @@ router.delete('/batches/:id', verifyToken, guardProductionDelete, inventoryCtrl.
 router.put('/batches/:id/status', verifyToken, guardProductionEdit, inventoryCtrl.updateBatchStatus);
 
 router.get('/transfers', verifyToken, inventoryCtrl.getAllTransfers);
+// Before '/transfers/:id' so "destinations" isn't read as an id.
+router.get('/transfers/destinations', verifyToken, inventoryCtrl.getTransferDestinations);
 router.get('/transfers/:id', verifyToken, inventoryCtrl.getTransferById);
 router.post('/transfers', verifyToken, guardStockCreate, inventoryCtrl.createTransfer);
 router.put('/transfers/:id', verifyToken, guardStockEdit, inventoryCtrl.updateTransfer);

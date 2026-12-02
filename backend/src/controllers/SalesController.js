@@ -7,6 +7,17 @@ const { roleHasPermission } = require('../middleware/auth');
 const { MANAGE_SALES_INVOICES_EDIT_PAID, MANAGE_SALES_INVOICES_DELETE_PAID } = require('../utils/permissions');
 const { recordPayment } = require('./PaymentController');
 const { customerAreaFilter } = require('../utils/customerArea');
+const { getWarehouseScope, assertWarehouseAccess, warehouseCondition, canUseWarehouse } = require('../utils/warehouseAccess');
+
+// Limits a sales list to the user's warehouses (migration 040), merged into
+// an existing WHERE clause. A header with no warehouse at all stays visible -
+// it isn't any warehouse's document to hide.
+const withWarehouseScope = (whereClause, scope, column, params) => {
+  const condition = warehouseCondition(scope, column, params);
+  if (!condition) return whereClause;
+  const scoped = `(${column} IS NULL OR ${condition})`;
+  return whereClause ? `${whereClause} AND ${scoped}` : `WHERE ${scoped}`;
+};
 
 // "Needs delivery" + where to deliver, shared by sale orders and invoices.
 // The form pre-fills address/phone from the customer, but they are stored
@@ -279,7 +290,7 @@ class SalesController {
       page = Math.max(1, parseInt(page, 10) || 1);
       limit = Math.max(1, parseInt(limit, 10) || 10);
       const offset = (page - 1) * limit;
-      const { whereClause, params } = buildListWhere(req.query, 'si', 'invoice_number', [
+      const listWhere = buildListWhere(req.query, 'si', 'invoice_number', [
         ['from', 'invoice_date', 'from'],
         ['to', 'invoice_date', 'to'],
         ['customer_id', 'customer_id', 'id'],
@@ -288,6 +299,10 @@ class SalesController {
         ['salesperson_id', 'salesperson_id', 'id'],
         ['area', 'customer_id', 'area'],
       ]);
+      const { params } = listWhere;
+      // Only invoices from the user's warehouses (migration 040); the list,
+      // count and summary strip all share this WHERE so they stay in step.
+      const whereClause = withWarehouseScope(listWhere.whereClause, await getWarehouseScope(req), 'si.warehouse_id', params);
 
       const allowedSortColumns = ['id', 'invoice_number', 'customer_id', 'warehouse_id', 'invoice_date', 'total_amount', 'discount_amount', 'tax_amount', 'net_amount', 'payment_status', 'created_at'];
       if (!allowedSortColumns.includes(sortBy)) sortBy = 'id';
@@ -386,7 +401,9 @@ class SalesController {
         db.query(itemsQuery, [id])
       ]);
 
-      if (invoiceResult.rows.length === 0) {
+      // Another warehouse's invoice reads as not found (migration 040).
+      if (invoiceResult.rows.length === 0
+        || !canUseWarehouse(await getWarehouseScope(req), invoiceResult.rows[0].warehouse_id)) {
         return res.status(404).json({ error: 'Sales invoice not found' });
       }
 
@@ -432,6 +449,9 @@ class SalesController {
       if (existing.rows[0].payment_status !== 'unpaid' && !(await roleHasPermission(req.user?.role_id, MANAGE_SALES_INVOICES_EDIT_PAID))) {
         return res.status(400).json({ error: 'Only unpaid invoices can be edited. Ask an admin for the "edit paid sales invoices" permission.' });
       }
+      // Both the invoice's stored warehouse and the one sent must be the
+      // user's (migration 040), so nobody edits another warehouse's invoice by id.
+      await assertWarehouseAccess(req, existing.rows[0].warehouse_id, warehouse_id);
       if (existing.rows[0].warehouse_id !== warehouse_id) {
         return res.status(400).json({ error: 'Changing the warehouse on an existing invoice is not supported - delete and recreate it instead' });
       }
@@ -583,6 +603,8 @@ class SalesController {
           throw new HttpError(404, 'Sales invoice not found');
         }
         const invoiceRecord = existingResult.rows[0];
+        // Only the invoice's own warehouse users may delete it (migration 040).
+        await assertWarehouseAccess(req, invoiceRecord.warehouse_id);
 
         const paymentsResult = await client.query(
           `SELECT * FROM payments WHERE transaction_type = 'sale' AND transaction_id = $1 ORDER BY id FOR UPDATE`,
@@ -724,6 +746,10 @@ class SalesController {
 
     try {
       const invoice = await db.withTransaction(async (client) => {
+        // Selling out of a warehouse (a route trip's vehicle warehouse too)
+        // needs the user to be assigned to it (migration 040).
+        await assertWarehouseAccess(req, warehouse_id);
+
         if (route_trip_id) {
           const tripResult = await client.query('SELECT status, trip_number FROM route_trips WHERE id = $1', [route_trip_id]);
           if (tripResult.rows.length === 0) throw new HttpError(400, 'Route trip not found');
@@ -856,6 +882,8 @@ class SalesController {
       const offset = (page - 1) * limit;
       let whereClause = search ? 'WHERE sr.return_number ILIKE $1' : '';
       let params = search ? [`%${search}%`] : [];
+      // Only returns into the user's warehouses (migration 040).
+      whereClause = withWarehouseScope(whereClause, await getWarehouseScope(req), 'sr.warehouse_id', params);
 
       const allowedSortColumns = ['id', 'return_number', 'customer_id', 'return_date', 'total_amount', 'created_at'];
       if (!allowedSortColumns.includes(sortBy)) sortBy = 'id';
@@ -900,7 +928,9 @@ class SalesController {
         WHERE sri.return_id = $1
       `;
       const [returnResult, itemsResult] = await Promise.all([db.query(returnQuery, [id]), db.query(itemsQuery, [id])]);
-      if (returnResult.rows.length === 0) {
+      // Another warehouse's return reads as not found (migration 040).
+      if (returnResult.rows.length === 0
+        || !canUseWarehouse(await getWarehouseScope(req), returnResult.rows[0].warehouse_id)) {
         return res.status(404).json({ error: 'Sales return not found' });
       }
       res.json({ ...returnResult.rows[0], items: itemsResult.rows });
@@ -925,6 +955,9 @@ class SalesController {
 
     try {
       const ret = await db.withTransaction(async (client) => {
+        // Returned goods go into this warehouse - must be the user's (migration 040).
+        await assertWarehouseAccess(req, warehouse_id);
+
         let total_amount = 0;
         for (const item of items) {
           total_amount += item.quantity * item.unit_price;
@@ -1007,6 +1040,8 @@ class SalesController {
       if (existing.rows.length === 0) {
         return res.status(404).json({ error: 'Sales return not found' });
       }
+      // Stored and sent warehouse must both be the user's (migration 040).
+      await assertWarehouseAccess(req, existing.rows[0].warehouse_id, warehouse_id);
       if (existing.rows[0].warehouse_id !== warehouse_id) {
         return res.status(400).json({ error: 'Changing the warehouse on an existing return is not supported - delete and recreate it instead' });
       }
@@ -1119,6 +1154,8 @@ class SalesController {
           throw new HttpError(404, 'Sales return not found');
         }
         const returnRecord = existingResult.rows[0];
+        // Only the return's own warehouse users may delete it (migration 040).
+        await assertWarehouseAccess(req, returnRecord.warehouse_id);
 
         const itemsResult = await client.query('SELECT product_id, quantity FROM sales_return_items WHERE return_id = $1', [id]);
         for (const item of itemsResult.rows) {

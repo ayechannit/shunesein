@@ -45,6 +45,7 @@ import {
   fetchProducts,
   fetchWarehouses,
   fetchProductTypes,
+  fetchTransferDestinations,
 } from '../services/inventoryService';
 import { fetchPrintPageSetups, toPageSettings } from '../services/printSetupService';
 import { openPrintList } from '../utils/printDocument';
@@ -797,6 +798,16 @@ const StockTransfersTab = ({ token, onLogout, warehouses, productOptions, menuRe
   const [formErrors, setFormErrors] = useState({});
   const [saving, setSaving] = useState(false);
   const [viewRecord, setViewRecord] = useState(null);
+  // "To" may be any warehouse; "From" stays the user's own (migration 040).
+  // Falls back to the user's own list if this lookup fails.
+  const [destinationWarehouses, setDestinationWarehouses] = useState([]);
+  useEffect(() => {
+    let cancelled = false;
+    fetchTransferDestinations(token)
+      .then((data) => { if (!cancelled && Array.isArray(data)) setDestinationWarehouses(data); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [token]);
   const [viewLoading, setViewLoading] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleteError, setDeleteError] = useState('');
@@ -1049,7 +1060,7 @@ const StockTransfersTab = ({ token, onLogout, warehouses, productOptions, menuRe
               </div>
               <div className="form-field">
                 <label>To Warehouse *</label>
-                <SearchableSelect value={formValues.to_warehouse_id} onChange={(value) => setFormValues((p) => ({ ...p, to_warehouse_id: value }))} options={warehouses.map((w) => ({ value: String(w.id), label: w.name }))} placeholder="Select warehouse" />
+                <SearchableSelect value={formValues.to_warehouse_id} onChange={(value) => setFormValues((p) => ({ ...p, to_warehouse_id: value }))} options={(destinationWarehouses.length ? destinationWarehouses : warehouses).map((w) => ({ value: String(w.id), label: w.name }))} placeholder="Select warehouse" />
                 {formErrors.to_warehouse_id ? <div className="field-error">{formErrors.to_warehouse_id}</div> : null}
               </div>
               <div className="form-field form-field-full">

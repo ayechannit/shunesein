@@ -1,11 +1,17 @@
 const db = require('../config/db');
 const { todayUtcIsoDate } = require('../utils/dateUtils');
+const { getWarehouseScope, assertWarehouseAccess, warehouseCondition } = require('../utils/warehouseAccess');
 
 class StockLedgerController {
   // Get Stock Balance as of a specific date
   getStockBalanceAtDate = async (req, res) => {
     const { date, product_id, warehouse_id } = req.query;
     try {
+      // A user limited to some warehouses (migration 040) may only ask for one
+      // of theirs; with no warehouse picked they get just their own.
+      await assertWarehouseAccess(req, warehouse_id);
+      const params = [date, product_id || null, warehouse_id || null];
+      const scopeCondition = warehouseCondition(await getWarehouseScope(req), 'st.warehouse_id', params);
       // Balance = Sum of all transactions up to that date
       const query = `
         SELECT
@@ -18,11 +24,12 @@ class StockLedgerController {
         WHERE st.created_at <= $1
         AND ($2::int IS NULL OR st.product_id = $2)
         AND ($3::int IS NULL OR st.warehouse_id = $3)
+        ${scopeCondition ? `AND ${scopeCondition}` : ''}
         GROUP BY p.name, w.name
       `;
-      const result = await db.query(query, [date, product_id || null, warehouse_id || null]);
+      const result = await db.query(query, params);
       res.json(result.rows);
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
   };
 
   // Stock Ledger - a chronological "stock card" plus running balance for the
@@ -40,6 +47,11 @@ class StockLedgerController {
       const fromDate = from || today;
       const toDate = to || today;
 
+      // Restricted users (migration 040): a picked warehouse must be one of
+      // theirs, and "All" means all of THEIR warehouses.
+      await assertWarehouseAccess(req, warehouse_id);
+      const scope = await getWarehouseScope(req);
+
       // Each query below starts with a different number of positional date
       // params, so the filter placeholders are numbered per-query (off of
       // that query's own params array) rather than shared - reusing one
@@ -50,6 +62,8 @@ class StockLedgerController {
         const conditions = [];
         if (product_id) { params.push(product_id); conditions.push(`st.product_id = $${params.length}`); }
         if (warehouse_id) { params.push(warehouse_id); conditions.push(`st.warehouse_id = $${params.length}`); }
+        const scopeCondition = warehouseCondition(scope, 'st.warehouse_id', params);
+        if (scopeCondition) conditions.push(scopeCondition);
         return { params, clause: conditions.length > 0 ? `AND ${conditions.join(' AND ')}` : '' };
       };
 
@@ -114,7 +128,7 @@ class StockLedgerController {
       });
 
       res.json({ from: fromDate, to: toDate, groups });
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
   };
 }
 

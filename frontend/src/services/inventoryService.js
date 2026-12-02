@@ -134,6 +134,11 @@ export const submitStockCount = async (token, payload) =>
 // Products and warehouses are shared with Procurement - reused rather than duplicated here.
 export { fetchProducts, fetchWarehouses } from './procurementService';
 
+// Every warehouse, for the transfer "To" picker - a destination may be any
+// warehouse, not just the user's assigned ones (migration 040).
+export const fetchTransferDestinations = async (token) =>
+  buildRequest(`${API_ROOT}/inventory/transfers/destinations`, token);
+
 // Used to filter the product picker for Production: raw materials consumed
 // must be "Raw Material" type, finished goods produced must be "Finished
 // Goods" type. Read-only lookup - there is no create/edit/delete for product types.

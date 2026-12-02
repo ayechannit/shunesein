@@ -107,7 +107,10 @@ export const MODULE_PERMISSIONS = {
   'report-balance-sheet': { view: 'view_report_balance_sheet' },
   'report-journal-register': { view: 'view_report_journal_register' },
 
-  users: { write: 'manage_users', adminOnly: true },
+  // `alsoVisibleWith`: other permissions that also show this admin-only
+  // module - assigning warehouses (migration 040) happens on the Users
+  // screen but is its own permission, separate from managing accounts.
+  users: { write: 'manage_users', adminOnly: true, alsoVisibleWith: ['assign_user_warehouses'] },
   roles: { write: 'manage_roles', adminOnly: true },
   permissions: { write: 'manage_roles', adminOnly: true },
   'audit-log': { view: 'view_audit_log', adminOnly: true },
@@ -120,7 +123,8 @@ export const canViewModule = (moduleKey, hasPermission) => {
   const entry = MODULE_PERMISSIONS[moduleKey];
   if (!entry) return true;
   if (entry.view && !hasPermission(entry.view)) return false;
-  if (entry.adminOnly && entry.write && !hasPermission(entry.write)) return false;
+  if (entry.adminOnly && entry.write && !hasPermission(entry.write)
+    && !(entry.alsoVisibleWith || []).some((name) => hasPermission(name))) return false;
   return true;
 };
 

@@ -133,4 +133,7 @@ module.exports = {
   RECEIVE_CUSTOMER_PAYMENTS: 'receive_customer_payments',
   MANAGE_DELIVERY_EDIT: 'manage_delivery_edit',
   MANAGE_DELIVERY_DELETE: 'manage_delivery_delete',
+  // User <-> warehouse assignment (migration 040) - see utils/warehouseAccess.js.
+  ASSIGN_USER_WAREHOUSES: 'assign_user_warehouses',
+  ACCESS_ALL_WAREHOUSES: 'access_all_warehouses',
 };

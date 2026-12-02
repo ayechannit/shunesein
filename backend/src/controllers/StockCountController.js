@@ -2,6 +2,7 @@ const db = require('../config/db');
 const logAction = require('../utils/auditLogger');
 const recordStockTransaction = require('../utils/stockLogger');
 const { postInventoryVarianceEntry } = require('../utils/journalPoster');
+const { assertWarehouseAccess } = require('../utils/warehouseAccess');
 
 class StockCountController {
   // Reconciles physical counts against system stock. Creates one adjustment
@@ -22,6 +23,8 @@ class StockCountController {
 
     try {
       const adjustment = await db.withTransaction(async (client) => {
+        // Only a warehouse the user is assigned to can be counted (migration 040).
+        await assertWarehouseAccess(req, warehouse_id);
         const adjNumber = `SC-${Date.now()}`;
         const adjResult = await client.query(
           `INSERT INTO stock_adjustments (adjustment_number, warehouse_id, date, reason, created_by)
@@ -90,7 +93,7 @@ class StockCountController {
         data: adjustment.adjustmentRecord,
       });
     } catch (error) {
-      res.status(500).json({ error: error.message });
+      res.status(error.statusCode || 500).json({ error: error.message });
     }
   };
 }

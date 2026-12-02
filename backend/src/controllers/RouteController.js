@@ -3,6 +3,9 @@ const logAction = require('../utils/auditLogger');
 const recordStockTransaction = require('../utils/stockLogger');
 const HttpError = require('../utils/HttpError');
 const { postJournalEntry, postInventoryVarianceEntry, ACCOUNT_CODES } = require('../utils/journalPoster');
+const {
+  getWarehouseScope, assertWarehouseAccess, warehouseCondition, assignNewWarehouseToCreator,
+} = require('../utils/warehouseAccess');
 
 // Route (van / motorcycle) sales - see migration 034_add_route_sales.sql for
 // the full flow. Summary:
@@ -116,11 +119,15 @@ class RouteController {
       const { page, limit, offset } = parsePaging(req.query);
       const search = String(req.query.search || '').trim();
       const params = [];
-      let where = '';
+      const conditions = [];
       if (search) {
         params.push(`%${search}%`);
-        where = `WHERE v.name ILIKE $1 OR v.plate_number ILIKE $1`;
+        conditions.push(`(v.name ILIKE $1 OR v.plate_number ILIKE $1)`);
       }
+      // Only vehicles whose warehouse the user is assigned to (migration 040).
+      const scopeCondition = warehouseCondition(await getWarehouseScope(req), 'v.warehouse_id', params);
+      if (scopeCondition) conditions.push(scopeCondition);
+      const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
       const sortable = { id: 'v.id', name: 'v.name', vehicle_type: 'v.vehicle_type' };
       const sortBy = sortable[req.query.sortBy] || 'v.name';
       const order = String(req.query.order).toUpperCase() === 'DESC' ? 'DESC' : 'ASC';
@@ -154,6 +161,7 @@ class RouteController {
         [req.params.id]
       );
       if (result.rows.length === 0) return res.status(404).json({ message: 'Vehicle not found' });
+      await assertWarehouseAccess(req, result.rows[0].warehouse_id);
       res.json(result.rows[0]);
     } catch (error) {
       sendError(res, error);
@@ -172,6 +180,9 @@ class RouteController {
           'INSERT INTO warehouses (name, warehouse_type, location) VALUES ($1, $2, $3) RETURNING id',
           [name, 'Vehicle', req.body.plate_number || null]
         );
+        // A restricted creator gets the new vehicle's warehouse (migration 040),
+        // otherwise the vehicle would vanish from their own list.
+        await assignNewWarehouseToCreator(req, warehouseResult.rows[0].id, client);
         const accountResult = await client.query(
           'INSERT INTO accounts (name, account_type, balance) VALUES ($1, $2, 0) RETURNING id',
           [`${name} Cash`, 'ငွေသား']
@@ -200,6 +211,7 @@ class RouteController {
         const existing = await client.query('SELECT * FROM vehicles WHERE id = $1 FOR UPDATE', [req.params.id]);
         if (existing.rows.length === 0) throw new HttpError(404, 'Vehicle not found');
         const old = existing.rows[0];
+        await assertWarehouseAccess(req, old.warehouse_id);
         const result = await client.query(
           `UPDATE vehicles SET name = $1, vehicle_type = $2, plate_number = $3, default_salesperson_id = $4, is_active = $5
            WHERE id = $6 RETURNING *`,
@@ -228,6 +240,7 @@ class RouteController {
         const existing = await client.query('SELECT * FROM vehicles WHERE id = $1 FOR UPDATE', [req.params.id]);
         if (existing.rows.length === 0) throw new HttpError(404, 'Vehicle not found');
         const vehicle = existing.rows[0];
+        await assertWarehouseAccess(req, vehicle.warehouse_id);
         const trips = await client.query('SELECT 1 FROM route_trips WHERE vehicle_id = $1 LIMIT 1', [vehicle.id]);
         if (trips.rows.length > 0) {
           throw new HttpError(400, 'This vehicle has trips. Set it to Inactive instead of deleting it.');
@@ -269,6 +282,9 @@ class RouteController {
         params.push(req.query.status);
         conditions.push(`rt.status = $${params.length}`);
       }
+      // A trip belongs to its vehicle's warehouse (migration 040).
+      const scopeCondition = warehouseCondition(await getWarehouseScope(req), 'v.warehouse_id', params);
+      if (scopeCondition) conditions.push(scopeCondition);
       const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
       const sortable = { trip_date: 'rt.trip_date', trip_number: 'rt.trip_number', id: 'rt.id' };
       const sortBy = sortable[req.query.sortBy] || 'rt.trip_date';
@@ -311,6 +327,9 @@ class RouteController {
   // Open trips for the Sales Invoice form (rider picks / auto-gets theirs).
   getOpenTrips = async (req, res) => {
     try {
+      // Only trips on vehicles the user is assigned to (migration 040).
+      const params = [];
+      const scopeCondition = warehouseCondition(await getWarehouseScope(req), 'v.warehouse_id', params);
       const result = await db.query(
         `SELECT rt.id, rt.trip_number, rt.trip_date, rt.salesperson_id, rt.route_name,
                 v.id AS vehicle_id, v.name AS vehicle_name, v.warehouse_id, v.cash_account_id,
@@ -318,8 +337,9 @@ class RouteController {
          FROM route_trips rt
          JOIN vehicles v ON v.id = rt.vehicle_id
          LEFT JOIN users u ON u.id = rt.salesperson_id
-         WHERE rt.status = 'on_route'
-         ORDER BY rt.trip_date DESC, rt.id DESC`
+         WHERE rt.status = 'on_route' ${scopeCondition ? `AND ${scopeCondition}` : ''}
+         ORDER BY rt.trip_date DESC, rt.id DESC`,
+        params
       );
       res.json({ data: result.rows });
     } catch (error) {
@@ -349,6 +369,7 @@ class RouteController {
       );
       if (tripResult.rows.length === 0) return res.status(404).json({ message: 'Trip not found' });
       const trip = tripResult.rows[0];
+      await assertWarehouseAccess(req, trip.vehicle_warehouse_id);
 
       const [loadResult, invoiceResult, countsResult] = await Promise.all([
         db.query(
@@ -433,6 +454,8 @@ class RouteController {
         if (vehicleResult.rows.length === 0) throw new HttpError(404, 'Vehicle not found');
         const vehicle = vehicleResult.rows[0];
         if (!vehicle.is_active) throw new HttpError(400, 'This vehicle is inactive.');
+        // Both the vehicle and the warehouse stock is loaded from must be the user's (migration 040).
+        await assertWarehouseAccess(req, vehicle.warehouse_id, source_warehouse_id);
         if (Number(source_warehouse_id) === vehicle.warehouse_id) throw new HttpError(400, 'Load from a different warehouse than the vehicle itself.');
 
         const open = await client.query("SELECT trip_number FROM route_trips WHERE vehicle_id = $1 AND status = 'on_route'", [vehicle.id]);
@@ -468,12 +491,15 @@ class RouteController {
         if (tripResult.rows.length === 0) throw new HttpError(404, 'Trip not found');
         const trip = tripResult.rows[0];
         if (trip.status !== 'on_route') throw new HttpError(400, 'This trip is already settled.');
+        const vehicle = (await client.query('SELECT * FROM vehicles WHERE id = $1', [trip.vehicle_id])).rows[0];
+        await assertWarehouseAccess(req, vehicle.warehouse_id);
         if (req.body.source_warehouse_id && !trip.source_warehouse_id) {
+          // A source picked now is user-chosen, so it must be theirs (migration 040).
+          await assertWarehouseAccess(req, req.body.source_warehouse_id);
           await client.query('UPDATE route_trips SET source_warehouse_id = $1 WHERE id = $2', [req.body.source_warehouse_id, trip.id]);
           trip.source_warehouse_id = Number(req.body.source_warehouse_id);
         }
         if (!trip.source_warehouse_id) throw new HttpError(400, 'Choose the warehouse to load stock from');
-        const vehicle = (await client.query('SELECT * FROM vehicles WHERE id = $1', [trip.vehicle_id])).rows[0];
         await loadItemsOntoVehicle(client, { trip, vehicle, items, userId: req.user.id });
       });
       res.json({ message: 'Stock loaded' });
@@ -493,6 +519,7 @@ class RouteController {
         );
         if (tripResult.rows.length === 0) throw new HttpError(404, 'Trip not found');
         const trip = tripResult.rows[0];
+        await assertWarehouseAccess(req, trip.vehicle_warehouse_id);
         if (trip.status !== 'on_route') throw new HttpError(400, 'This trip is already settled.');
         const keep = [...new Set((req.body.invoice_ids || []).map(Number).filter(Boolean))];
         await client.query(
@@ -519,7 +546,8 @@ class RouteController {
         const trip = tripResult.rows[0];
         if (trip.status !== 'on_route') throw new HttpError(400, 'A settled trip cannot be deleted.');
         const vehicle = (await client.query('SELECT * FROM vehicles WHERE id = $1', [trip.vehicle_id])).rows[0];
-        const sold = await client.query('SELECT 1 FROM sales_invoices WHERE route_trip_id = $1 AND warehouse_id = $2 LIMIT 1', [trip.id, vehicle.warehouse_id]);
+        await assertWarehouseAccess(req, vehicle.warehouse_id);
+        const sold =await client.query('SELECT 1 FROM sales_invoices WHERE route_trip_id = $1 AND warehouse_id = $2 LIMIT 1', [trip.id, vehicle.warehouse_id]);
         if (sold.rows.length > 0) {
           throw new HttpError(400, 'This trip already has sales from the vehicle. Settle it instead of deleting.');
         }
@@ -575,7 +603,13 @@ class RouteController {
           throw new HttpError(400, 'Settlement date cannot be before the trip date.');
         }
         const vehicle = (await client.query('SELECT * FROM vehicles WHERE id = $1', [trip.vehicle_id])).rows[0];
+        await assertWarehouseAccess(req, vehicle.warehouse_id);
         const returnWarehouseId = Number(req.body.return_warehouse_id || trip.source_warehouse_id) || null;
+        // A return warehouse the user picks must be theirs; going back to the
+        // trip's own source needs no extra check (migration 040).
+        if (returnWarehouseId && returnWarehouseId !== Number(trip.source_warehouse_id)) {
+          await assertWarehouseAccess(req, returnWarehouseId);
+        }
 
         // ---------- Stock ----------
         const onBoard = await client.query(

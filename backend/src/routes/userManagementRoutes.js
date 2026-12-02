@@ -5,12 +5,16 @@ const roleCtrl = require('../controllers/RoleController');
 const MasterDataController = require('../controllers/MasterDataController');
 const createMasterRouter = require('./masterRouterFactory');
 const { verifyToken, checkPermission } = require('../middleware/auth');
-const { MANAGE_USERS, MANAGE_ROLES } = require('../utils/permissions');
+const { MANAGE_USERS, MANAGE_ROLES, ASSIGN_USER_WAREHOUSES } = require('../utils/permissions');
 
 const router = express.Router();
 const permissionCtrl = new MasterDataController('permissions', ['name', 'module']);
 
 // Users
+// Warehouse assignment has its own permission (not manage_users), so an admin
+// can be allowed to assign warehouses without editing accounts, or vice versa.
+router.get('/users/:id/warehouses', verifyToken, checkPermission(ASSIGN_USER_WAREHOUSES), userCtrl.getWarehouses);
+router.put('/users/:id/warehouses', verifyToken, checkPermission(ASSIGN_USER_WAREHOUSES), userCtrl.setWarehouses);
 router.use('/users', verifyToken, createMasterRouter(userCtrl, MANAGE_USERS));
 
 // The Owner role is the one role every install seeds with every permission -

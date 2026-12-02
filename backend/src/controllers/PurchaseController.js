@@ -3,6 +3,7 @@ const logAction = require('../utils/auditLogger');
 const recordStockTransaction = require('../utils/stockLogger');
 const { postJournalEntry, reverseJournalEntries, ACCOUNT_CODES } = require('../utils/journalPoster');
 const HttpError = require('../utils/HttpError');
+const { getWarehouseScope, assertWarehouseAccess, warehouseCondition, canUseWarehouse } = require('../utils/warehouseAccess');
 
 class PurchaseController {
   // Shared by updateOrder/deleteOrder and updateVoucher/deleteVoucher: once a
@@ -239,6 +240,13 @@ class PurchaseController {
       let whereClause = search ? 'WHERE voucher_number ILIKE $1' : '';
       let params = search ? [`%${search}%`] : [];
 
+      // Warehouse scope (migration 040). purchase_vouchers.warehouse_id is
+      // only a legacy default since migration 030 - new vouchers leave it
+      // NULL, and those stay visible to everyone (billing isn't tied to a
+      // warehouse). Only legacy vouchers with a warehouse are limited.
+      const scopeCondition = warehouseCondition(await getWarehouseScope(req), 'pv.warehouse_id', params);
+      if (scopeCondition) whereClause += `${whereClause ? ' AND ' : 'WHERE '}(pv.warehouse_id IS NULL OR ${scopeCondition})`;
+
       // Whitelist sortBy
       const allowedSortColumns = ['id', 'voucher_number', 'supplier_id', 'warehouse_id', 'voucher_date', 'total_amount', 'discount_amount', 'tax_amount', 'net_amount', 'payment_status', 'created_at'];
       if (!allowedSortColumns.includes(sortBy)) sortBy = 'id';
@@ -261,7 +269,7 @@ class PurchaseController {
         ORDER BY pv.${sortBy} ${sortOrder}
         LIMIT ${limit} OFFSET ${offset}
       `;
-      const countQuery = `SELECT COUNT(*) FROM purchase_vouchers ${whereClause}`;
+      const countQuery = `SELECT COUNT(*) FROM purchase_vouchers pv ${whereClause}`;
 
       const [dataResult, countResult] = await Promise.all([
         db.query(dataQuery, params),
@@ -298,7 +306,8 @@ class PurchaseController {
         db.query(itemsQuery, [id])
       ]);
 
-      if (voucherResult.rows.length === 0) {
+      // Not found rather than 403 for another warehouse's voucher (migration 040).
+      if (voucherResult.rows.length === 0 || !canUseWarehouse(await getWarehouseScope(req), voucherResult.rows[0].warehouse_id)) {
         return res.status(404).json({ error: 'Purchase voucher not found' });
       }
 
@@ -326,6 +335,8 @@ class PurchaseController {
       if (existing.rows.length === 0) {
         return res.status(404).json({ error: 'Purchase voucher not found' });
       }
+      // Both the voucher's stored warehouse and any new one sent (migration 040).
+      await assertWarehouseAccess(req, existing.rows[0].warehouse_id, warehouse_id);
       if (existing.rows[0].payment_status !== 'unpaid') {
         return res.status(400).json({ error: 'Only unpaid vouchers can be edited' });
       }
@@ -437,6 +448,7 @@ class PurchaseController {
           throw new HttpError(404, 'Purchase voucher not found');
         }
         const voucherRecord = existingResult.rows[0];
+        await assertWarehouseAccess(req, voucherRecord.warehouse_id); // migration 040
 
         const paidResult = await client.query(
           `SELECT COALESCE(SUM(amount), 0) as total_paid FROM payments WHERE transaction_type = 'purchase' AND transaction_id = $1`,
@@ -528,6 +540,7 @@ class PurchaseController {
     const created_by = req.user.id;
 
     try {
+      await assertWarehouseAccess(req, warehouse_id); // migration 040
       const voucher = await db.withTransaction(async (client) => {
         // 1. Calculate total amount
         let total_amount = 0;
@@ -587,7 +600,7 @@ class PurchaseController {
 
       res.status(201).json({ id: voucher.id, message: 'Purchase Voucher created successfully' });
     } catch (error) {
-      res.status(500).json({ error: error.message });
+      res.status(error.statusCode || 500).json({ error: error.message });
     }
   };
 
@@ -712,7 +725,7 @@ class PurchaseController {
         db.query(itemsQuery, [id])
       ]);
 
-      if (voucherResult.rows.length === 0) {
+      if (voucherResult.rows.length === 0 || !canUseWarehouse(await getWarehouseScope(req), voucherResult.rows[0].warehouse_id)) {
         return res.status(404).json({ error: 'Voucher not found, or it is linked to a purchase order (receive against that order instead)' });
       }
 
@@ -731,6 +744,11 @@ class PurchaseController {
       const offset = (page - 1) * limit;
       let whereClause = search ? 'WHERE gr.receipt_number ILIKE $1' : '';
       let params = search ? [`%${search}%`] : [];
+
+      // Warehouse scope (migration 040): warehouses live on the lines, so a
+      // receipt shows if any of its lines went into one of the user's warehouses.
+      const scopeCondition = warehouseCondition(await getWarehouseScope(req), 'sgri.warehouse_id', params);
+      if (scopeCondition) whereClause += `${whereClause ? ' AND ' : 'WHERE '}EXISTS (SELECT 1 FROM goods_receipt_items sgri WHERE sgri.receipt_id = gr.id AND ${scopeCondition})`;
 
       const allowedSortColumns = ['id', 'receipt_number', 'po_id', 'supplier_id', 'receipt_date', 'created_at'];
       if (!allowedSortColumns.includes(sortBy)) sortBy = 'id';
@@ -786,7 +804,9 @@ class PurchaseController {
       `;
       const [receiptResult, itemsResult] = await Promise.all([db.query(receiptQuery, [id]), db.query(itemsQuery, [id])]);
 
-      if (receiptResult.rows.length === 0) {
+      // Hidden unless at least one line is in the user's warehouses (migration 040).
+      const scope = await getWarehouseScope(req);
+      if (receiptResult.rows.length === 0 || (scope && !itemsResult.rows.some((item) => canUseWarehouse(scope, item.warehouse_id)))) {
         return res.status(404).json({ error: 'Goods receipt not found' });
       }
 
@@ -816,6 +836,8 @@ class PurchaseController {
     if (!items || items.length === 0) return res.status(400).json({ error: 'At least one item is required' });
 
     try {
+      // Every line's warehouse must be one of the user's (migration 040).
+      await assertWarehouseAccess(req, items.map((item) => item.warehouse_id));
       const receipt = await db.withTransaction(async (client) => {
         let supplierId;
         if (po_id) {
@@ -924,6 +946,8 @@ class PurchaseController {
         }
         const receiptRecord = existingResult.rows[0];
         const itemsResult = await client.query('SELECT product_id, quantity, warehouse_id FROM goods_receipt_items WHERE receipt_id = $1', [id]);
+        // Reversal touches every line's warehouse - all must be the user's (migration 040).
+        await assertWarehouseAccess(req, itemsResult.rows.map((item) => item.warehouse_id));
 
         for (const item of itemsResult.rows) {
           const stockResult = await client.query(
@@ -1041,7 +1065,7 @@ class PurchaseController {
         db.query(itemsQuery, [id])
       ]);
 
-      if (voucherResult.rows.length === 0) {
+      if (voucherResult.rows.length === 0 || !canUseWarehouse(await getWarehouseScope(req), voucherResult.rows[0].warehouse_id)) {
         return res.status(404).json({ error: 'Voucher not found, or it is linked to a purchase order (return against that order instead)' });
       }
 
@@ -1060,6 +1084,10 @@ class PurchaseController {
       const offset = (page - 1) * limit;
       let whereClause = search ? 'WHERE gret.return_number ILIKE $1' : '';
       let params = search ? [`%${search}%`] : [];
+
+      // Warehouse scope (migration 040) - same per-line rule as getAllReceipts.
+      const scopeCondition = warehouseCondition(await getWarehouseScope(req), 'sgti.warehouse_id', params);
+      if (scopeCondition) whereClause += `${whereClause ? ' AND ' : 'WHERE '}EXISTS (SELECT 1 FROM goods_return_items sgti WHERE sgti.return_id = gret.id AND ${scopeCondition})`;
 
       const allowedSortColumns = ['id', 'return_number', 'po_id', 'supplier_id', 'return_date', 'created_at'];
       if (!allowedSortColumns.includes(sortBy)) sortBy = 'id';
@@ -1113,7 +1141,9 @@ class PurchaseController {
       `;
       const [returnResult, itemsResult] = await Promise.all([db.query(returnQuery, [id]), db.query(itemsQuery, [id])]);
 
-      if (returnResult.rows.length === 0) {
+      // Hidden unless at least one line is in the user's warehouses (migration 040).
+      const scope = await getWarehouseScope(req);
+      if (returnResult.rows.length === 0 || (scope && !itemsResult.rows.some((item) => canUseWarehouse(scope, item.warehouse_id)))) {
         return res.status(404).json({ error: 'Goods return not found' });
       }
 
@@ -1142,6 +1172,8 @@ class PurchaseController {
     if (!items || items.length === 0) return res.status(400).json({ error: 'At least one item is required' });
 
     try {
+      // Every line's warehouse must be one of the user's (migration 040).
+      await assertWarehouseAccess(req, items.map((item) => item.warehouse_id));
       const ret = await db.withTransaction(async (client) => {
         let supplierId;
         if (po_id) {
@@ -1274,6 +1306,8 @@ class PurchaseController {
         }
         const returnRecord = existingResult.rows[0];
         const itemsResult = await client.query('SELECT product_id, quantity, warehouse_id, subtotal FROM goods_return_items WHERE return_id = $1', [id]);
+        // Reversal touches every line's warehouse - all must be the user's (migration 040).
+        await assertWarehouseAccess(req, itemsResult.rows.map((item) => item.warehouse_id));
 
         let total_amount = 0;
         for (const item of itemsResult.rows) {
@@ -1313,6 +1347,11 @@ class PurchaseController {
       const offset = (page - 1) * limit;
       let whereClause = search ? 'WHERE pr.return_number ILIKE $1' : '';
       let params = search ? [`%${search}%`] : [];
+
+      // Warehouse scope (migration 040). Lines are authoritative for where
+      // stock left from (migration 029), so filter on them, not the header.
+      const scopeCondition = warehouseCondition(await getWarehouseScope(req), 'spri.warehouse_id', params);
+      if (scopeCondition) whereClause += `${whereClause ? ' AND ' : 'WHERE '}EXISTS (SELECT 1 FROM purchase_return_items spri WHERE spri.return_id = pr.id AND ${scopeCondition})`;
 
       const allowedSortColumns = ['id', 'return_number', 'supplier_id', 'return_date', 'total_amount', 'created_at'];
       if (!allowedSortColumns.includes(sortBy)) sortBy = 'id';
@@ -1358,7 +1397,9 @@ class PurchaseController {
         WHERE pri.return_id = $1
       `;
       const [returnResult, itemsResult] = await Promise.all([db.query(returnQuery, [id]), db.query(itemsQuery, [id])]);
-      if (returnResult.rows.length === 0) {
+      // Hidden unless at least one line is in the user's warehouses (migration 040).
+      const scope = await getWarehouseScope(req);
+      if (returnResult.rows.length === 0 || (scope && !itemsResult.rows.some((item) => canUseWarehouse(scope, item.warehouse_id)))) {
         return res.status(404).json({ error: 'Purchase return not found' });
       }
       res.json({ ...returnResult.rows[0], items: itemsResult.rows });
@@ -1380,6 +1421,8 @@ class PurchaseController {
     }
 
     try {
+      // The header default and every line's own warehouse (migration 040).
+      await assertWarehouseAccess(req, warehouse_id, items.map((item) => item.warehouse_id));
       const ret = await db.withTransaction(async (client) => {
         let total_amount = 0;
         for (const item of items) {
@@ -1468,6 +1511,15 @@ class PurchaseController {
 
       const ret = await db.withTransaction(async (client) => {
         const oldItemsResult = await client.query('SELECT product_id, quantity, warehouse_id FROM purchase_return_items WHERE return_id = $1', [id]);
+        // The existing return's warehouses (header + lines) and the edited
+        // lines' warehouses must all be the user's (migration 040).
+        await assertWarehouseAccess(
+          req,
+          existing.rows[0].warehouse_id,
+          oldItemsResult.rows.map((item) => item.warehouse_id),
+          warehouse_id,
+          items.map((item) => item.warehouse_id)
+        );
 
         // Reversed per line's own warehouse, since edited lines may now
         // target different warehouses than they did originally.
@@ -1570,6 +1622,8 @@ class PurchaseController {
         }
         const returnRecord = existingResult.rows[0];
         const itemsResult = await client.query('SELECT product_id, quantity, warehouse_id FROM purchase_return_items WHERE return_id = $1', [id]);
+        // Reversal touches every line's warehouse - all must be the user's (migration 040).
+        await assertWarehouseAccess(req, returnRecord.warehouse_id, itemsResult.rows.map((item) => item.warehouse_id));
 
         for (const item of itemsResult.rows) {
           await client.query(

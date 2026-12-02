@@ -3,6 +3,7 @@ const printSetupCtrl = require('../controllers/PrintSetupController');
 const createMasterRouter = require('./masterRouterFactory');
 const express = require('express');
 const { verifyToken, checkPermission } = require('../middleware/auth');
+const { getWarehouseScope, warehouseCondition, assignNewWarehouseToCreator } = require('../utils/warehouseAccess');
 const {
   MANAGE_CATEGORIES,
   MANAGE_PRODUCTS,
@@ -26,6 +27,12 @@ const divisionCtrl = new MasterDataController('divisions', ['name']);
 const cityCtrl = new MasterDataController('cities', ['name', 'division_name']);
 const townshipCtrl = new MasterDataController('townships', ['name', 'city_name', 'division_name']);
 const warehouseCtrl = new MasterDataController('warehouses', ['name', 'location', 'warehouse_type']);
+// Each user only sees the warehouses assigned to them (migration 040) - this
+// list feeds every warehouse dropdown in the app, so filtering here limits
+// Sales, Procurement, Inventory, Route Trips and Reports at once. The
+// controllers still re-check every warehouse id they're sent.
+warehouseCtrl.readScope = async (req, params) => warehouseCondition(await getWarehouseScope(req), 'id', params);
+warehouseCtrl.afterCreate = (req, row) => assignNewWarehouseToCreator(req, row.id);
 const accountCtrl = new MasterDataController('accounts', ['name', 'bank_name', 'account_number']);
 const paymentMethodCtrl = new MasterDataController('payment_methods', ['name', 'code', 'description']);
 const productTypeCtrl = new MasterDataController('product_types', ['name']);

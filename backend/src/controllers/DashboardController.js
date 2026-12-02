@@ -1,5 +1,6 @@
 const db = require('../config/db');
 const { monthBuckets } = require('../utils/dateUtils');
+const { getWarehouseScope, warehouseCondition } = require('../utils/warehouseAccess');
 
 const MONTHS_BACK = 5; // 6 months total including the current month
 
@@ -9,6 +10,12 @@ class DashboardController {
   // since it's all aggregate figures rather than record-level detail.
   getDashboardStats = async (req, res) => {
     try {
+      // Low-stock widget lists per-warehouse rows, so it only shows the
+      // user's warehouses (migration 040). Shared by the list and its count.
+      const lowStockParams = [];
+      const lowStockScope = warehouseCondition(await getWarehouseScope(req), 'sl.warehouse_id', lowStockParams);
+      const lowStockWhere = `p.min_stock_level > 0 AND sl.quantity <= p.min_stock_level${lowStockScope ? ` AND ${lowStockScope}` : ''}`;
+
       const [
         todaySales,
         todayPurchases,
@@ -48,16 +55,16 @@ class DashboardController {
           FROM stock_levels sl
           JOIN products p ON sl.product_id = p.id
           JOIN warehouses w ON sl.warehouse_id = w.id
-          WHERE p.min_stock_level > 0 AND sl.quantity <= p.min_stock_level
+          WHERE ${lowStockWhere}
           ORDER BY (p.min_stock_level - sl.quantity) DESC
           LIMIT 10
-        `),
+        `, lowStockParams),
         db.query(`
           SELECT COUNT(*) AS total
           FROM stock_levels sl
           JOIN products p ON sl.product_id = p.id
-          WHERE p.min_stock_level > 0 AND sl.quantity <= p.min_stock_level
-        `),
+          WHERE ${lowStockWhere}
+        `, lowStockParams),
         db.query(`
           SELECT p.id AS product_id, p.name AS product_name,
                  SUM(si.quantity) AS total_quantity, SUM(si.subtotal) AS total_revenue

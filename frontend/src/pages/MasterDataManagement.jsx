@@ -39,6 +39,8 @@ import AuditLog from './AuditLog';
 import { formatDateTime, detectBrowserTimezone, listTimezones, todayLocal } from '../utils/datetime';
 import { API_ROOT } from '../config/api';
 
+const CLOSED_WAREHOUSES_DIALOG = { open: false, user: null, warehouses: [], selectedIds: [], accessAll: false, loading: false, saving: false };
+
 const PAGE_SIZES = [5, 10, 20, 50];
 
 const parseJwt = (token) => {
@@ -508,6 +510,10 @@ const MasterDataManagement = ({ token, onLogout }) => {
     error: '',
   });
   const [tzSuggestion, setTzSuggestion] = useState('');
+  // True once we know this user is restricted to assigned warehouses
+  // (migration 040) and has none - every warehouse dropdown will be empty,
+  // so say why once at the top instead of leaving them guessing.
+  const [noWarehousesAssigned, setNoWarehousesAssigned] = useState(false);
   const [permissionsDialog, setPermissionsDialog] = useState({
     open: false,
     role: null,
@@ -516,6 +522,8 @@ const MasterDataManagement = ({ token, onLogout }) => {
     saving: false,
   });
   const [permissionOptions, setPermissionOptions] = useState([]);
+  // Users > Warehouses (migration 040): which warehouses a user may use.
+  const [warehousesDialog, setWarehousesDialog] = useState(CLOSED_WAREHOUSES_DIALOG);
   // Grouped by module (e.g. all 7 Master Data item permissions together)
   // instead of one flat list, so the picker stays scannable now that each
   // module can hold several item-level permissions instead of just one.
@@ -1068,6 +1076,55 @@ const MasterDataManagement = ({ token, onLogout }) => {
     }
   };
 
+  const openWarehousesDialog = async (userRecord) => {
+    setWarehousesDialog({ ...CLOSED_WAREHOUSES_DIALOG, open: true, user: userRecord, loading: true });
+
+    try {
+      const response = await buildRequest(`${API_ROOT}/user-management/users/${userRecord.id}/warehouses`, token);
+      const warehouses = Array.isArray(response?.warehouses) ? response.warehouses : [];
+      setWarehousesDialog({
+        ...CLOSED_WAREHOUSES_DIALOG,
+        open: true,
+        user: userRecord,
+        warehouses,
+        selectedIds: warehouses.filter((warehouse) => warehouse.assigned).map((warehouse) => warehouse.id),
+        accessAll: Boolean(response?.user?.access_all_warehouses),
+      });
+    } catch (error) {
+      if (error.status === 401) {
+        onLogout();
+        return;
+      }
+      setWarehousesDialog(CLOSED_WAREHOUSES_DIALOG);
+      updateActiveState({ error: error.message });
+    }
+  };
+
+  const saveUserWarehouses = async () => {
+    if (!warehousesDialog.user) return;
+
+    setWarehousesDialog((previous) => ({ ...previous, saving: true }));
+
+    try {
+      await buildRequest(`${API_ROOT}/user-management/users/${warehousesDialog.user.id}/warehouses`, token, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ warehouse_ids: warehousesDialog.selectedIds }),
+      });
+
+      const name = warehousesDialog.user.full_name || warehousesDialog.user.username;
+      setWarehousesDialog(CLOSED_WAREHOUSES_DIALOG);
+      updateActiveState({ success: `Warehouses updated for ${name}.` });
+    } catch (error) {
+      if (error.status === 401) {
+        onLogout();
+        return;
+      }
+      setWarehousesDialog((previous) => ({ ...previous, saving: false }));
+      updateActiveState({ error: error.message });
+    }
+  };
+
   const openPriceLevelsDialog = async (roleRecord) => {
     setPriceLevelsDialog({ open: true, role: roleRecord, selectedIds: [], loading: true, saving: false });
 
@@ -1367,6 +1424,47 @@ const MasterDataManagement = ({ token, onLogout }) => {
     );
   };
 
+  // Users: the normal Edit/Delete (manage_users) plus Warehouses, which has
+  // its own permission (assign_user_warehouses) so either can be granted alone.
+  const renderUserRowActions = (row) => (
+    <div className="dropdown-menu-list">
+      {canWriteActiveModule ? (
+        <button type="button" className="dropdown-menu-item" onClick={() => { openEdit(row); updateActiveState({ menuOpenId: null }); }}>
+          <PencilIcon className="menu-icon" />
+          <span>Edit</span>
+        </button>
+      ) : null}
+      {canAssignUserWarehouses ? (
+        <button type="button" className="dropdown-menu-item" onClick={() => { openWarehousesDialog(row); updateActiveState({ menuOpenId: null }); }}>
+          <AppIcon name="warehouse" className="menu-icon" />
+          <span>Warehouses</span>
+        </button>
+      ) : null}
+      {canWriteActiveModule ? (
+        <button type="button" className="dropdown-menu-item danger" onClick={() => { askDelete(row); updateActiveState({ menuOpenId: null }); }}>
+          <TrashIcon className="menu-icon" />
+          <span>Delete</span>
+        </button>
+      ) : null}
+    </div>
+  );
+
+  useEffect(() => {
+    if (!permissionNames || permissionNames.has('access_all_warehouses')) {
+      setNoWarehousesAssigned(false);
+      return undefined;
+    }
+    let cancelled = false;
+    buildRequest(`${API_ROOT}/master/warehouses?page=1&limit=1`, token)
+      .then((response) => {
+        if (!cancelled) setNoWarehousesAssigned(Number(response?.total) === 0);
+      })
+      .catch(() => {
+        // Non-fatal - the pages themselves still load (with empty lists).
+      });
+    return () => { cancelled = true; };
+  }, [token, permissionNames]);
+
   const renderTableCell = (row, column) => {
     const value = row[column.key];
 
@@ -1427,6 +1525,7 @@ const MasterDataManagement = ({ token, onLogout }) => {
   );
 
   const canWriteActiveModule = canWriteModule(activeModuleKey, hasPermission);
+  const canAssignUserWarehouses = hasPermission('assign_user_warehouses');
 
   const pageActions = (
     <>
@@ -1516,6 +1615,13 @@ const MasterDataManagement = ({ token, onLogout }) => {
             <span>Menu</span>
           </button>
         </div>
+
+        {noWarehousesAssigned ? (
+          <div className="status-banner status-banner-error" style={{ marginBottom: '16px' }}>
+            You have no warehouse assigned, so you can&apos;t pick a warehouse in Sales, Purchasing, Inventory or Route Trips.
+            Please ask your admin to assign one under Users &gt; Warehouses.
+          </div>
+        ) : null}
 
         {tzSuggestion ? (
           <div className="status-banner" style={{ marginBottom: '16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
@@ -1646,7 +1752,13 @@ const MasterDataManagement = ({ token, onLogout }) => {
                 onEdit={openEdit}
                 onDelete={askDelete}
                 onExtraAction={handleExtraAction}
-                renderRowActions={activeModuleKey === 'roles' ? renderRoleRowActions : undefined}
+                renderRowActions={
+                  activeModuleKey === 'roles'
+                    ? renderRoleRowActions
+                    : activeModuleKey === 'users' && (canWriteActiveModule || canAssignUserWarehouses)
+                      ? renderUserRowActions
+                      : undefined
+                }
                 menuOpenId={activeState.menuOpenId}
                 onToggleMenu={(menuOpenId) => updateActiveState({ menuOpenId })}
                 menuRef={menuRef}
@@ -1850,10 +1962,95 @@ const MasterDataManagement = ({ token, onLogout }) => {
         </MasterModal>
       ) : null}
 
+      {warehousesDialog.open ? (
+        <MasterModal
+          title="User Warehouses"
+          description={
+            warehousesDialog.user
+              ? `Choose which warehouses ${warehousesDialog.user.full_name || warehousesDialog.user.username} can see and use. With none ticked, they see no warehouses at all.`
+              : 'Select warehouses for the user.'
+          }
+          onClose={() => setWarehousesDialog(CLOSED_WAREHOUSES_DIALOG)}
+          footer={
+            <>
+              <button type="button" className="master-button master-button-secondary" onClick={() => setWarehousesDialog(CLOSED_WAREHOUSES_DIALOG)}>
+                Cancel
+              </button>
+              <button type="button" className="master-button master-button-primary" onClick={saveUserWarehouses} disabled={warehousesDialog.saving || warehousesDialog.loading}>
+                {warehousesDialog.saving ? 'Saving...' : 'Save Warehouses'}
+              </button>
+            </>
+          }
+        >
+          <div className="permission-picker">
+            {warehousesDialog.loading ? (
+              <div className="permission-loading">Loading warehouses...</div>
+            ) : (
+              <>
+                {warehousesDialog.accessAll ? (
+                  <p className="field-hint">
+                    This user&apos;s role has <strong>Access all warehouses</strong>, so they already see every warehouse.
+                    The ticks below only take effect if that permission is removed from the role.
+                  </p>
+                ) : null}
+                {warehousesDialog.warehouses.length === 0 ? (
+                  <p className="field-hint">No warehouses exist yet - create one under Master Data &gt; Warehouses first.</p>
+                ) : (
+                  <div className="permission-group">
+                    <div className="permission-group-header">
+                      <h3>Warehouses ({warehousesDialog.selectedIds.length} of {warehousesDialog.warehouses.length})</h3>
+                      <label className="permission-group-toggle">
+                        <input
+                          type="checkbox"
+                          checked={warehousesDialog.selectedIds.length === warehousesDialog.warehouses.length}
+                          onChange={(event) =>
+                            setWarehousesDialog((previous) => ({
+                              ...previous,
+                              selectedIds: event.target.checked ? previous.warehouses.map((warehouse) => warehouse.id) : [],
+                            }))
+                          }
+                        />
+                        <span>Select all</span>
+                      </label>
+                    </div>
+                    <div className="permission-grid">
+                      {warehousesDialog.warehouses.map((warehouse) => {
+                        const checked = warehousesDialog.selectedIds.includes(warehouse.id);
+                        const detail = [warehouse.warehouse_type, warehouse.location].filter(Boolean).join(' · ');
+                        return (
+                          <label key={warehouse.id} className={`permission-item ${checked ? 'is-selected' : ''}`}>
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(event) =>
+                                setWarehousesDialog((previous) => ({
+                                  ...previous,
+                                  selectedIds: event.target.checked
+                                    ? [...previous.selectedIds, warehouse.id]
+                                    : previous.selectedIds.filter((id) => id !== warehouse.id),
+                                }))
+                              }
+                            />
+                            <span className="permission-copy">
+                              <strong>{warehouse.name}</strong>
+                              {detail ? <small>{detail}</small> : null}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        </MasterModal>
+      ) : null}
+
       {priceLevelsDialog.open ? (
         <MasterModal
           title="Role Price Levels"
-          description={priceLevelsDialog.role ? `Choose which price levels ${priceLevelsDialog.role.name} can use in Sales.` : 'Select price levels for the role.'}
+          description={priceLevelsDialog.role ? `Choose which price levels ${priceLevelsDialog.role.name} can use in Sales. With none ticked, the role can use every price level.` : 'Select price levels for the role.'}
           onClose={() => setPriceLevelsDialog({ open: false, role: null, selectedIds: [], loading: false, saving: false })}
           footer={
             <>

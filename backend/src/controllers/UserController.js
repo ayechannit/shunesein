@@ -116,6 +116,82 @@ class UserController extends MasterDataController {
       res.status(500).json({ error: error.message });
     }
   };
+
+  // Warehouse assignment (migration 040) - gated by assign_user_warehouses in
+  // userManagementRoutes. Returns EVERY warehouse with an `assigned` flag, so
+  // the picker can show the full list even to an admin who is themselves
+  // restricted, plus whether the user's role bypasses the list entirely.
+  getWarehouses = async (req, res) => {
+    try {
+      const userResult = await db.query(
+        `SELECT u.id, u.username, u.full_name,
+                EXISTS (
+                  SELECT 1 FROM role_permissions rp JOIN permissions p ON p.id = rp.permission_id
+                  WHERE rp.role_id = u.role_id AND p.name = 'access_all_warehouses'
+                ) AS access_all_warehouses
+         FROM users u WHERE u.id = $1`,
+        [req.params.id]
+      );
+      if (userResult.rows.length === 0) return res.status(404).json({ message: 'User not found' });
+
+      const warehouses = await db.query(
+        `SELECT w.id, w.name, w.location, w.warehouse_type, (uw.user_id IS NOT NULL) AS assigned
+         FROM warehouses w
+         LEFT JOIN user_warehouses uw ON uw.warehouse_id = w.id AND uw.user_id = $1
+         ORDER BY w.name`,
+        [req.params.id]
+      );
+      res.json({ user: userResult.rows[0], warehouses: warehouses.rows });
+    } catch (error) {
+      res.status(500).json({ error: error.message });
+    }
+  };
+
+  // Replaces the user's whole assignment with `warehouse_ids` ([] = none).
+  setWarehouses = async (req, res) => {
+    const raw = req.body?.warehouse_ids;
+    if (!Array.isArray(raw)) return res.status(400).json({ message: 'warehouse_ids must be a list' });
+    const warehouseIds = [...new Set(raw.map(Number))];
+    if (warehouseIds.some((id) => !Number.isInteger(id) || id <= 0)) {
+      return res.status(400).json({ message: 'warehouse_ids must contain warehouse ids only' });
+    }
+
+    try {
+      const result = await db.withTransaction(async (client) => {
+        const userResult = await client.query('SELECT id FROM users WHERE id = $1', [req.params.id]);
+        if (userResult.rows.length === 0) return null;
+
+        const known = await client.query('SELECT id FROM warehouses WHERE id = ANY($1::int[])', [warehouseIds]);
+        if (known.rows.length !== warehouseIds.length) {
+          const err = new Error('One or more warehouses no longer exist - reload and try again');
+          err.statusCode = 400;
+          throw err;
+        }
+
+        const before = await client.query(
+          'SELECT warehouse_id FROM user_warehouses WHERE user_id = $1 ORDER BY warehouse_id',
+          [req.params.id]
+        );
+        await client.query('DELETE FROM user_warehouses WHERE user_id = $1', [req.params.id]);
+        if (warehouseIds.length > 0) {
+          await client.query(
+            `INSERT INTO user_warehouses (user_id, warehouse_id)
+             SELECT $1, UNNEST($2::int[])`,
+            [req.params.id, warehouseIds]
+          );
+        }
+        const oldIds = before.rows.map((row) => row.warehouse_id);
+        const newIds = [...warehouseIds].sort((a, b) => a - b);
+        await logAction(req.user?.id, 'UPDATE_WAREHOUSES', 'users', req.params.id,
+          { warehouse_ids: oldIds }, { warehouse_ids: newIds }, client);
+        return newIds;
+      });
+      if (result === null) return res.status(404).json({ message: 'User not found' });
+      res.json({ message: 'Warehouses updated', warehouse_ids: result });
+    } catch (error) {
+      res.status(error.statusCode || 500).json({ error: error.message });
+    }
+  };
 }
 
 module.exports = new UserController();
