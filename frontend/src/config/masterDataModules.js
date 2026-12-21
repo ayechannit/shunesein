@@ -1077,6 +1077,7 @@ export const MASTER_DATA_MODULES = {
         label: 'Warehouse (stock on board)',
         type: 'select',
         placeholder: 'New warehouse for this vehicle',
+        editPlaceholder: 'Keep current warehouse',
         lookupKey: 'warehouses',
         valueType: 'number',
       },

@@ -1818,10 +1818,12 @@ const MasterDataManagement = ({ token, onLogout }) => {
           <form id="master-form" className="modal-form" onSubmit={submitForm}>
             <div className="form-grid">
               {activeModule.fields.map((field) => {
-                const effectiveField = field.requiredOnCreate
+                // editPlaceholder: the empty option's wording when editing
+                // (e.g. a vehicle's "Keep current warehouse").
+                const effectiveField = field.requiredOnCreate || field.editPlaceholder
                   ? {
                       ...field,
-                      required: !activeState.editingRecord,
+                      required: field.requiredOnCreate ? !activeState.editingRecord : field.required,
                       placeholder: activeState.editingRecord
                         ? field.editPlaceholder || field.placeholder
                         : field.placeholder,
