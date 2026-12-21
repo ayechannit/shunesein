@@ -27,6 +27,29 @@ const sendError = (res, error) => {
   return res.status(500).json({ error: error.message });
 };
 
+// Vehicle form "Warehouse" field: blank = create a new warehouse for the
+// vehicle; otherwise link an existing one (e.g. a van warehouse that already
+// holds opening stock). Returns the warehouse id, or null for blank. The
+// warehouse must exist, be one the user may use, and not belong to another
+// vehicle (vehicles.warehouse_id is UNIQUE).
+const resolveVehicleWarehouse = async (client, req, vehicleId = null) => {
+  const raw = req.body.warehouse_id;
+  if (raw === undefined || raw === null || String(raw).trim() === '') return null;
+  const warehouseId = Number(raw);
+  if (!Number.isInteger(warehouseId) || warehouseId <= 0) throw new HttpError(400, 'Choose a valid warehouse.');
+  const warehouse = await client.query('SELECT id, name FROM warehouses WHERE id = $1 FOR UPDATE', [warehouseId]);
+  if (warehouse.rows.length === 0) throw new HttpError(400, 'That warehouse no longer exists.');
+  await assertWarehouseAccess(req, warehouseId);
+  const owner = await client.query(
+    'SELECT name FROM vehicles WHERE warehouse_id = $1 AND ($2::int IS NULL OR id <> $2)',
+    [warehouseId, vehicleId]
+  );
+  if (owner.rows.length > 0) {
+    throw new HttpError(400, `Warehouse "${warehouse.rows[0].name}" already belongs to vehicle "${owner.rows[0].name}". Choose another warehouse, or leave it blank to create a new one.`);
+  }
+  return warehouseId;
+};
+
 const parsePaging = (query) => {
   const page = Math.max(1, parseInt(query.page, 10) || 1);
   const limit = Math.min(1000, Math.max(1, parseInt(query.limit, 10) || 10));
@@ -168,21 +191,28 @@ class RouteController {
     }
   };
 
-  // Creating a vehicle also creates its warehouse (stock on board) and its
-  // cash account (cash bag), both named after it.
+  // Creating a vehicle also creates its warehouse (stock on board) - unless an
+  // existing warehouse is chosen in the form - and its cash account (cash
+  // bag), named after it.
   createVehicle = async (req, res) => {
     const name = String(req.body.name || '').trim();
     if (!name) return res.status(400).json({ message: 'Vehicle name is required' });
     const vehicleType = ['van', 'motorcycle', 'other'].includes(req.body.vehicle_type) ? req.body.vehicle_type : 'van';
     try {
       const vehicle = await db.withTransaction(async (client) => {
-        const warehouseResult = await client.query(
-          'INSERT INTO warehouses (name, warehouse_type, location) VALUES ($1, $2, $3) RETURNING id',
-          [name, 'Vehicle', req.body.plate_number || null]
-        );
-        // A restricted creator gets the new vehicle's warehouse (migration 040),
-        // otherwise the vehicle would vanish from their own list.
-        await assignNewWarehouseToCreator(req, warehouseResult.rows[0].id, client);
+        let warehouseId = await resolveVehicleWarehouse(client, req);
+        if (warehouseId) {
+          await client.query("UPDATE warehouses SET warehouse_type = 'Vehicle' WHERE id = $1", [warehouseId]);
+        } else {
+          const warehouseResult = await client.query(
+            'INSERT INTO warehouses (name, warehouse_type, location) VALUES ($1, $2, $3) RETURNING id',
+            [name, 'Vehicle', req.body.plate_number || null]
+          );
+          warehouseId = warehouseResult.rows[0].id;
+          // A restricted creator gets the new vehicle's warehouse (migration 040),
+          // otherwise the vehicle would vanish from their own list.
+          await assignNewWarehouseToCreator(req, warehouseId, client);
+        }
         const accountResult = await client.query(
           'INSERT INTO accounts (name, account_type, balance) VALUES ($1, $2, 0) RETURNING id',
           [`${name} Cash`, 'ငွေသား']
@@ -190,7 +220,7 @@ class RouteController {
         const result = await client.query(
           `INSERT INTO vehicles (name, vehicle_type, plate_number, warehouse_id, cash_account_id, default_salesperson_id, is_active)
            VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
-          [name, vehicleType, req.body.plate_number || null, warehouseResult.rows[0].id, accountResult.rows[0].id,
+          [name, vehicleType, req.body.plate_number || null, warehouseId, accountResult.rows[0].id,
             req.body.default_salesperson_id || null, req.body.is_active !== false]
         );
         await logAction(req.user.id, 'CREATE', 'vehicles', result.rows[0].id, null, result.rows[0], client);
@@ -212,14 +242,29 @@ class RouteController {
         if (existing.rows.length === 0) throw new HttpError(404, 'Vehicle not found');
         const old = existing.rows[0];
         await assertWarehouseAccess(req, old.warehouse_id);
+        // Blank = keep the current warehouse. Switching is refused while a
+        // trip is on route: its loaded stock sits in the current warehouse.
+        const warehouseId = (await resolveVehicleWarehouse(client, req, old.id)) || old.warehouse_id;
+        if (warehouseId !== old.warehouse_id) {
+          const onRoute = await client.query(
+            "SELECT 1 FROM route_trips WHERE vehicle_id = $1 AND status = 'on_route' LIMIT 1",
+            [old.id]
+          );
+          if (onRoute.rows.length > 0) {
+            throw new HttpError(400, 'This vehicle has a trip on route. Settle the trip before changing its warehouse.');
+          }
+          await client.query("UPDATE warehouses SET warehouse_type = 'Vehicle' WHERE id = $1", [warehouseId]);
+        }
         const result = await client.query(
-          `UPDATE vehicles SET name = $1, vehicle_type = $2, plate_number = $3, default_salesperson_id = $4, is_active = $5
-           WHERE id = $6 RETURNING *`,
-          [name, vehicleType, req.body.plate_number || null, req.body.default_salesperson_id || null, req.body.is_active !== false, req.params.id]
+          `UPDATE vehicles SET name = $1, vehicle_type = $2, plate_number = $3, default_salesperson_id = $4, is_active = $5,
+                  warehouse_id = $6
+           WHERE id = $7 RETURNING *`,
+          [name, vehicleType, req.body.plate_number || null, req.body.default_salesperson_id || null, req.body.is_active !== false,
+            warehouseId, req.params.id]
         );
         // Keep the linked warehouse / cash account names in step.
         if (old.name !== name) {
-          await client.query('UPDATE warehouses SET name = $1 WHERE id = $2', [name, old.warehouse_id]);
+          await client.query('UPDATE warehouses SET name = $1 WHERE id = $2', [name, warehouseId]);
           await client.query('UPDATE accounts SET name = $1 WHERE id = $2', [`${name} Cash`, old.cash_account_id]);
         }
         await logAction(req.user.id, 'UPDATE', 'vehicles', old.id, old, result.rows[0], client);

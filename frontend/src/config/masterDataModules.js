@@ -1042,15 +1042,16 @@ export const MASTER_DATA_MODULES = {
     sortOptions: [],
   },
   // Route (van / motorcycle) sales - see backend RouteController.
-  // Saving a vehicle also creates its own warehouse (stock on board) and
-  // cash account (cash bag) on the server.
+  // Saving a vehicle also creates its own warehouse (stock on board) - unless
+  // an existing warehouse is picked in the form - and its cash account (cash
+  // bag) on the server.
   vehicles: {
     key: 'vehicles',
     group: 'Sales',
     label: 'Vehicles',
     entityLabel: 'Vehicle',
     title: 'Vehicles',
-    description: 'Vans and motorcycles used for route sales. Each one gets its own stock location and cash bag automatically.',
+    description: 'Vans and motorcycles used for route sales. Each one has its own stock location (a new warehouse, or one you pick) and its own cash bag.',
     apiBase: `${API_ROOT}/route/vehicles`,
     // Vehicles create their own warehouse + cash account on save, so a CSV
     // import/export through the generic master-data routes doesn't apply.
@@ -1065,9 +1066,20 @@ export const MASTER_DATA_MODULES = {
     },
     lookups: [
       { key: 'users', apiBase: `${API_ROOT}/user-management/users`, valueKey: 'id', labelKey: 'username' },
+      { key: 'warehouses', apiBase: `${API_ROOT}/master/warehouses`, valueKey: 'id', labelKey: 'name' },
     ],
     fields: [
       { key: 'name', label: 'Vehicle Name', type: 'text', required: true, placeholder: 'e.g. Van-2, Bike-1' },
+      // Blank = the server creates a new warehouse named after the vehicle.
+      // Pick one when the van's stock already sits in a warehouse (e.g. Van1).
+      {
+        key: 'warehouse_id',
+        label: 'Warehouse (stock on board)',
+        type: 'select',
+        placeholder: 'New warehouse for this vehicle',
+        lookupKey: 'warehouses',
+        valueType: 'number',
+      },
       {
         key: 'vehicle_type',
         label: 'Type',
@@ -1087,6 +1099,7 @@ export const MASTER_DATA_MODULES = {
       { key: 'name', label: 'Vehicle', sortable: true },
       { key: 'vehicle_type', label: 'Type', sortable: true },
       { key: 'plate_number', label: 'Plate' },
+      { key: 'warehouse_name', label: 'Warehouse' },
       { key: 'default_salesperson_name', label: 'Usual Salesperson' },
       { key: 'cash_balance', label: 'Cash in Bag', align: 'right' },
       { key: 'open_trips', label: 'On Route' },
