@@ -182,7 +182,7 @@ const PRODUCT_USAGE_TABLES = [
   ['goods_return_items', 'Goods Returns'],
   ['stock_transfer_items', 'Stock Transfers'],
   ['production_raw_materials', 'Production (raw materials)'],
-  ['production_finished_goods', 'Production (finished goods)'],
+  ['production_finished_goods', 'Production (products made)'],
   ['route_trip_load_items', 'Route Trips (loading)'],
   ['route_trip_stock_counts', 'Route Trips (stock count)'],
 ];

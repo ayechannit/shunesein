@@ -17,21 +17,25 @@ const sanitizeSort = (table, sortBy, fallback) => {
   return allowed.includes(sortBy) ? sortBy : fallback;
 };
 
-// Production consumes Raw Material products and outputs Finished Goods
-// products - this rejects a batch that tries to mix them up (e.g. consuming a
-// finished good as a raw material) rather than trusting the frontend filter alone.
-const validateProductTypes = async (client, productIds, expectedTypeName) => {
+// Production consumes Raw Material products and outputs Finished Goods and/or
+// Raw Materials: a batch can make something that later batches consume (star
+// fruit + salt -> juice + pulp, then juice + ginger, pulp + tea leaf). This
+// rejects any other mix (e.g. consuming a finished good as a raw material)
+// rather than trusting the frontend filter alone.
+const OUTPUT_PRODUCT_TYPES = ['Finished Goods', 'Raw Material'];
+
+const validateProductTypes = async (client, productIds, allowedTypeNames) => {
   const uniqueIds = [...new Set(productIds)];
   const result = await client.query(
     `SELECT p.id FROM products p
      JOIN product_types pt ON pt.id = p.product_type_id
-     WHERE p.id = ANY($1) AND pt.name = $2`,
-    [uniqueIds, expectedTypeName]
+     WHERE p.id = ANY($1) AND pt.name = ANY($2::text[])`,
+    [uniqueIds, allowedTypeNames]
   );
   const validIds = new Set(result.rows.map((row) => row.id));
   const invalidIds = uniqueIds.filter((id) => !validIds.has(id));
   if (invalidIds.length > 0) {
-    throw new HttpError(400, `Only "${expectedTypeName}" products are allowed here. Invalid product ID(s): ${invalidIds.join(', ')}.`);
+    throw new HttpError(400, `Only ${allowedTypeNames.map((name) => `"${name}"`).join(' or ')} products are allowed here. Invalid product ID(s): ${invalidIds.join(', ')}.`);
   }
 };
 
@@ -129,7 +133,7 @@ class InventoryController {
       const batch = await db.withTransaction(async (client) => {
         // Raw materials may only come from the user's own warehouses (migration 040).
         await assertWarehouseAccess(req, raw_materials.map((item) => item.warehouse_id));
-        await validateProductTypes(client, raw_materials.map((item) => item.product_id), 'Raw Material');
+        await validateProductTypes(client, raw_materials.map((item) => item.product_id), ['Raw Material']);
 
         const batchResult = await client.query(
           'INSERT INTO production_batches (batch_number, remark, created_by, status) VALUES ($1, $2, $3, $4) RETURNING *',
@@ -180,7 +184,7 @@ class InventoryController {
       await assertWarehouseAccess(req, await storedRawMaterialWarehouses(db, id), raw_materials.map((item) => item.warehouse_id));
 
       const batch = await db.withTransaction(async (client) => {
-        await validateProductTypes(client, raw_materials.map((item) => item.product_id), 'Raw Material');
+        await validateProductTypes(client, raw_materials.map((item) => item.product_id), ['Raw Material']);
 
         const updateResult = await client.query(
           'UPDATE production_batches SET batch_number = $1, remark = $2 WHERE id = $3 RETURNING *',
@@ -233,7 +237,7 @@ class InventoryController {
 
   // Status flow: pending -> in_progress -> completed, or pending/in_progress -> cancelled.
   // in_progress deducts raw materials (checked against available stock first);
-  // completed adds finished goods; cancelling from in_progress reverses the deduction.
+  // completed adds the products made (finished goods or raw materials); cancelling from in_progress reverses the deduction.
   updateBatchStatus = async (req, res) => {
     const { id } = req.params;
     const { status, finished_goods } = req.body;
@@ -290,9 +294,9 @@ class InventoryController {
           }
         } else if (status === 'completed') {
           if (!finished_goods || finished_goods.length === 0) {
-            throw new HttpError(400, 'At least one finished good is required to complete a batch.');
+            throw new HttpError(400, 'At least one product made is required to complete a batch.');
           }
-          await validateProductTypes(client, finished_goods.map((item) => item.product_id), 'Finished Goods');
+          await validateProductTypes(client, finished_goods.map((item) => item.product_id), OUTPUT_PRODUCT_TYPES);
 
           let finishedGoodsValue = 0;
           for (const item of finished_goods) {

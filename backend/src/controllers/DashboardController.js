@@ -44,7 +44,9 @@ class DashboardController {
           SELECT COALESCE(SUM(pfg.quantity), 0) AS total
           FROM production_finished_goods pfg
           JOIN production_batches pb ON pfg.batch_id = pb.id
-          WHERE pb.status = 'completed' AND DATE(pb.end_date) = CURRENT_DATE
+          JOIN products p ON pfg.product_id = p.id
+          JOIN product_types pt ON p.product_type_id = pt.id
+          WHERE pt.name = 'Finished Goods' AND pb.status = 'completed' AND DATE(pb.end_date) = CURRENT_DATE
         `),
         db.query(`SELECT COUNT(*) AS total FROM purchase_orders WHERE status = 'pending'`),
         db.query(`SELECT id, name, account_type, balance FROM accounts ORDER BY name`),

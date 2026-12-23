@@ -198,16 +198,17 @@ const Inventory = ({ token, onLogout, embedded = false, defaultTab = 'batches', 
     [products, productTypeNameById]
   );
 
-  const finishedGoodOptions = useMemo(
-    () => products
-      .filter((p) => productTypeNameById[p.product_type_id] === 'Finished Goods')
-      .map((p) => ({ value: String(p.id), label: p.name })),
+  // A batch can make finished goods, or raw materials that later batches use.
+  const productionOutputOptions = useMemo(
+    () => ['Finished Goods', 'Raw Material'].flatMap((typeName) => products
+      .filter((p) => productTypeNameById[p.product_type_id] === typeName)
+      .map((p) => ({ value: String(p.id), label: p.name }))),
     [products, productTypeNameById]
   );
 
   const shared = {
     token, onLogout, products, productMap, warehouses, menuRef, menuOpenId, setMenuOpenId, pageSuccess, setPageSuccess, pageError, setPageError,
-    productOptions, rawMaterialOptions, finishedGoodOptions, hasPermission,
+    productOptions, rawMaterialOptions, productionOutputOptions, hasPermission,
   };
 
   const titleFor = {
@@ -249,7 +250,7 @@ const emptyBatchForm = () => ({
   raw_materials: [{ product_id: '', warehouse_id: '', quantity: '1', unit_cost: '0' }],
 });
 
-const ProductionBatchesTab = ({ token, onLogout, warehouses, rawMaterialOptions, finishedGoodOptions, menuRef, menuOpenId, setMenuOpenId, setPageSuccess, setPageError, hasPermission }) => {
+const ProductionBatchesTab = ({ token, onLogout, warehouses, rawMaterialOptions, productionOutputOptions, menuRef, menuOpenId, setMenuOpenId, setPageSuccess, setPageError, hasPermission }) => {
   const canWrite = hasPermission('manage_production');
   const canEdit = hasPermission('manage_production_edit');
   const canDelete = hasPermission('manage_production_delete');
@@ -452,7 +453,7 @@ const ProductionBatchesTab = ({ token, onLogout, warehouses, rawMaterialOptions,
   const submitComplete = async () => {
     const invalid = completeItems.some((item) => !item.product_id || !item.warehouse_id || !item.quantity || Number(item.quantity) <= 0);
     if (invalid) {
-      setCompleteError('Every finished good needs a product, warehouse, and a quantity greater than zero.');
+      setCompleteError('Every product made needs a product, warehouse, and a quantity greater than zero.');
       return;
     }
     setCompleteSaving(true);
@@ -660,7 +661,7 @@ const ProductionBatchesTab = ({ token, onLogout, warehouses, rawMaterialOptions,
               </div>
 
               <div className="procurement-card" style={{ marginTop: '1rem' }}>
-                <strong>Finished Goods</strong>
+                <strong>Products Made</strong>
                 {(viewRecord.finished_goods || []).length > 0 ? (
                   <table className="procurement-items-table">
                     <thead><tr><th>Product</th><th>Warehouse</th><th>Quantity</th><th>Unit Cost</th><th>Lot #</th><th>Expiry Date</th></tr></thead>
@@ -688,7 +689,7 @@ const ProductionBatchesTab = ({ token, onLogout, warehouses, rawMaterialOptions,
         <MasterModal
           size="full"
           title={`Complete Batch: ${completeTarget.batch_number}`}
-          description="Record the finished goods this batch produced."
+          description="Record everything this batch made: finished goods, or raw materials to use in a later batch."
           onClose={() => setCompleteTarget(null)}
           footer={(
             <>
@@ -701,7 +702,7 @@ const ProductionBatchesTab = ({ token, onLogout, warehouses, rawMaterialOptions,
             {completeError ? <div className="status-banner status-banner-error">{completeError}</div> : null}
             <div className="procurement-card">
               <div className="procurement-toolbar">
-                <strong>Finished Goods</strong>
+                <strong>Products Made</strong>
                 <AppButton variant="secondary" onClick={addCompleteItem}>Add Item</AppButton>
               </div>
               <div className="procurement-items-table-wrap">
@@ -724,9 +725,9 @@ const ProductionBatchesTab = ({ token, onLogout, warehouses, rawMaterialOptions,
                           <SearchableSelect
                             value={item.product_id}
                             onChange={(newValue) => updateCompleteItem(index, 'product_id', newValue)}
-                            options={finishedGoodOptions}
-                            placeholder="Select finished good"
-                            searchPlaceholder="Search finished goods..."
+                            options={productionOutputOptions}
+                            placeholder="Select product made"
+                            searchPlaceholder="Search products..."
                           />
                         </td>
                         <td data-label="Destination Warehouse" className="col-warehouse">

@@ -752,7 +752,7 @@ const ProductionSummaryReport = ({ token, onLogout }) => {
             <div className="table-headline">
               <div>
                 <h2>Yield: Input Cost vs. Output Value</h2>
-                <p>Raw-material cost actually consumed vs. finished-goods value actually produced, both captured at production time - completed batches only.</p>
+                <p>Raw-material cost actually consumed vs. value of the products made, both captured at production time - completed batches only.</p>
               </div>
             </div>
             {data.yield_by_period.length === 0 ? <div className="payment-history-empty">No completed batches with costing data in this range.</div> : (
@@ -775,7 +775,7 @@ const ProductionSummaryReport = ({ token, onLogout }) => {
             )}
             <div className="table-headline">
               <div>
-                <h2>Output by Product (Finished Goods)</h2>
+                <h2>Output by Product</h2>
                 {data.output_by_product.length > 0 ? <p>Total estimated value: {formatNumber(data.total_output_value)}</p> : null}
               </div>
               <ExportCsvButton
@@ -791,7 +791,7 @@ const ProductionSummaryReport = ({ token, onLogout }) => {
                 ]}
               />
             </div>
-            {data.output_by_product.length === 0 ? <div className="payment-history-empty">No finished goods produced in this range.</div> : (
+            {data.output_by_product.length === 0 ? <div className="payment-history-empty">No products made in this range.</div> : (
               <table className="procurement-items-table" style={{ marginBottom: '20px' }}>
                 <thead><tr><th>Period</th><th>Product</th><th>Product Code</th><th>Quantity Produced</th><th>Unit</th><th>Estimated Value</th></tr></thead>
                 <tbody>
