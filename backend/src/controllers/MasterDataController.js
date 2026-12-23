@@ -452,7 +452,11 @@ class MasterDataController {
     return res.status(500).json({ error: error.message });
   }
 
-  static applyDerivedFields(tableName, payload = {}) {
+  // On update pass the saved record: the product form sends cost_price but not
+  // the markup, so the saved markup must be kept, and selling_price is only
+  // recomputed when a pricing value really changed (renaming a product must
+  // not touch its price).
+  static applyDerivedFields(tableName, payload = {}, oldRecord = null) {
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
       return {};
     }
@@ -462,15 +466,26 @@ class MasterDataController {
     }
 
     const nextPayload = { ...payload };
-    const hasPricingInputs = Object.prototype.hasOwnProperty.call(nextPayload, 'cost_price')
-      || Object.prototype.hasOwnProperty.call(nextPayload, 'markup_type')
-      || Object.prototype.hasOwnProperty.call(nextPayload, 'markup_value');
+    const sent = (key) => Object.prototype.hasOwnProperty.call(nextPayload, key);
 
-    if (hasPricingInputs) {
+    if (sent('cost_price')) {
+      const cost = Number(nextPayload.cost_price ?? 0);
+      if (!Number.isFinite(cost) || cost < 0) {
+        throw new HttpError(400, 'Cost Price needs to be 0 or more.');
+      }
+      nextPayload.cost_price = cost;
+    }
+
+    const changed = (key) => sent(key) && (!oldRecord || (key === 'markup_type'
+      ? nextPayload[key] !== oldRecord[key]
+      : Number(nextPayload[key] ?? 0) !== Number(oldRecord[key] ?? 0)));
+
+    if (changed('cost_price') || changed('markup_type') || changed('markup_value')) {
+      const pricing = { ...oldRecord, ...nextPayload };
       nextPayload.selling_price = calculateSellingPrice({
-        costPrice: nextPayload.cost_price,
-        markupType: nextPayload.markup_type,
-        markupValue: nextPayload.markup_value,
+        costPrice: pricing.cost_price,
+        markupType: pricing.markup_type,
+        markupValue: pricing.markup_value,
       });
     }
 
@@ -653,7 +668,7 @@ class MasterDataController {
       const oldRecord = oldResult.rows[0];
 
       const sanitizedPayload = await MasterDataController.sanitizePayload(this.tableName, req.body);
-      const payloadWithDerivedFields = MasterDataController.applyDerivedFields(this.tableName, sanitizedPayload);
+      const payloadWithDerivedFields = MasterDataController.applyDerivedFields(this.tableName, sanitizedPayload, oldRecord);
       const keys = Object.keys(payloadWithDerivedFields);
       const values = Object.values(payloadWithDerivedFields);
       if (keys.length === 0) {

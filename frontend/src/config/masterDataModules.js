@@ -104,6 +104,7 @@ export const MASTER_DATA_MODULES = {
       { key: 'group_name', label: 'Group', type: 'text', placeholder: 'Optional group name' },
       { key: 'unit', label: 'Unit', type: 'text', placeholder: 'Optional unit' },
       { key: 'contains', label: 'Contains', type: 'textarea', placeholder: 'Optional ingredients or packaging note' },
+      { key: 'cost_price', label: 'Cost Price (per unit)', type: 'number', ...moneyField, placeholder: '0.00', zeroDefault: true },
       { key: 'min_stock_level', label: 'Minimum Stock', type: 'number', ...moneyField, placeholder: '0.00' },
       {
         key: 'product_type_id',
@@ -124,9 +125,9 @@ export const MASTER_DATA_MODULES = {
         ],
       },
     ],
-    // Pricing (cost/markup/selling price, Default plus every price level) is
-    // set separately from creation, in the "Set Price" row action's dialog,
-    // not the create/edit form.
+    // cost_price above is the base cost used for stock value, COGS and
+    // production. Selling prices per price level are set separately, in the
+    // "Set Price" row action's dialog.
     actions: ['set-price'],
     // Toolbar dropdown filter(s). `lookupKey` reuses the same lookup data
     // already loaded for the form's Product Type select to build options.
