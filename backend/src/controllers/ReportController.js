@@ -407,28 +407,28 @@ class ReportController {
 
       const [batches, output, input] = await Promise.all([
         db.query(
-          `SELECT TO_CHAR(pb.start_date, '${dateFormat}') as period,
+          `SELECT TO_CHAR(pb.production_date, '${dateFormat}') as period,
                   COUNT(*) as batch_count,
                   COUNT(*) FILTER (WHERE pb.status = 'completed') as completed_count,
                   COUNT(*) FILTER (WHERE pb.status = 'cancelled') as cancelled_count
            FROM production_batches pb
-           WHERE pb.start_date BETWEEN $1 AND $2
+           WHERE pb.production_date BETWEEN $1 AND $2
            GROUP BY period
            ORDER BY period`,
-          [from, `${to} 23:59:59`]
+          [from, to]
         ),
         db.query(
-          `SELECT TO_CHAR(pb.end_date, '${dateFormat}') as period,
+          `SELECT TO_CHAR(COALESCE(pb.completed_date, pb.end_date::date), '${dateFormat}') as period,
                   p.id as product_id, p.name as product_name, p.product_code, p.unit,
                   SUM(pfg.quantity) as total_quantity,
                   SUM(pfg.quantity * COALESCE(pfg.unit_cost, p.cost_price)) as estimated_value
            FROM production_finished_goods pfg
            JOIN production_batches pb ON pfg.batch_id = pb.id
            JOIN products p ON pfg.product_id = p.id
-           WHERE pb.status = 'completed' AND pb.end_date BETWEEN $1 AND $2
+           WHERE pb.status = 'completed' AND COALESCE(pb.completed_date, pb.end_date::date) BETWEEN $1 AND $2
            GROUP BY period, p.id, p.name, p.product_code, p.unit
            ORDER BY period, total_quantity DESC`,
-          [from, `${to} 23:59:59`]
+          [from, to]
         ),
         // Raw materials are never sold, so products.cost_price is often left
         // at its default 0 for them (nothing in the purchase workflow keeps
@@ -439,7 +439,7 @@ class ReportController {
         // the most recent purchase price for that product as of the batch,
         // and only defaults to 0 if neither exists.
         db.query(
-          `SELECT TO_CHAR(pb.end_date, '${dateFormat}') as period,
+          `SELECT TO_CHAR(COALESCE(pb.completed_date, pb.end_date::date), '${dateFormat}') as period,
                   p.id as product_id, p.name as product_name, p.product_code, p.unit,
                   SUM(prm.quantity) as total_quantity,
                   SUM(prm.quantity * COALESCE(
@@ -447,17 +447,17 @@ class ReportController {
                     NULLIF(p.cost_price, 0),
                     (SELECT pi.unit_price FROM purchase_items pi
                      JOIN purchase_vouchers pv ON pi.voucher_id = pv.id
-                     WHERE pi.product_id = p.id AND pv.voucher_date <= pb.end_date
+                     WHERE pi.product_id = p.id AND pv.voucher_date <= COALESCE(pb.completed_date, pb.end_date::date)
                      ORDER BY pv.voucher_date DESC, pi.id DESC LIMIT 1),
                     0
                   )) as input_cost
            FROM production_raw_materials prm
            JOIN production_batches pb ON prm.batch_id = pb.id
            JOIN products p ON prm.product_id = p.id
-           WHERE pb.status = 'completed' AND pb.end_date BETWEEN $1 AND $2
+           WHERE pb.status = 'completed' AND COALESCE(pb.completed_date, pb.end_date::date) BETWEEN $1 AND $2
            GROUP BY period, p.id, p.name, p.product_code, p.unit
            ORDER BY period, total_quantity DESC`,
-          [from, `${to} 23:59:59`]
+          [from, to]
         ),
       ]);
 
@@ -1797,7 +1797,7 @@ class ReportController {
            WHERE gri.expiry_date IS NOT NULL${receiptScope ? ` AND ${receiptScope}` : ''}
            UNION ALL
            SELECT 'produced', pfg.lot_number, pfg.expiry_date, p.name, p.product_code, p.unit,
-                  w.name, pfg.quantity, pb.batch_number, pb.end_date::date
+                  w.name, pfg.quantity, pb.batch_number, COALESCE(pb.completed_date, pb.end_date::date)
            FROM production_finished_goods pfg
            JOIN production_batches pb ON pfg.batch_id = pb.id
            JOIN products p ON pfg.product_id = p.id
