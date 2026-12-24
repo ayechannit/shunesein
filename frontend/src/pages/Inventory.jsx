@@ -49,7 +49,7 @@ import {
 } from '../services/inventoryService';
 import { fetchPrintPageSetups, toPageSettings } from '../services/printSetupService';
 import { openPrintList } from '../utils/printDocument';
-import { formatDate, todayLocal as today } from '../utils/datetime';
+import { formatDate, formatDateTime, todayLocal as today } from '../utils/datetime';
 
 const PAGE_SIZES = [5, 10, 20, 50];
 
@@ -246,7 +246,6 @@ const Inventory = ({ token, onLogout, embedded = false, defaultTab = 'batches', 
 
 const emptyBatchForm = () => ({
   batch_number: '',
-  production_date: today(),
   remark: '',
   raw_materials: [{ product_id: '', warehouse_id: '', quantity: '1', unit_cost: '0' }],
 });
@@ -272,7 +271,6 @@ const ProductionBatchesTab = ({ token, onLogout, warehouses, rawMaterialOptions,
   const [viewLoading, setViewLoading] = useState(false);
   const [completeTarget, setCompleteTarget] = useState(null);
   const [completeItems, setCompleteItems] = useState([{ product_id: '', warehouse_id: '', quantity: '1', unit_cost: '0' }]);
-  const [completeDate, setCompleteDate] = useState('');
   const [completeError, setCompleteError] = useState('');
   const [completeSaving, setCompleteSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState(null);
@@ -320,7 +318,6 @@ const ProductionBatchesTab = ({ token, onLogout, warehouses, rawMaterialOptions,
       setFormValues({
         id: full.id,
         batch_number: full.batch_number || '',
-        production_date: String(full.production_date || '').slice(0, 10),
         remark: full.remark || '',
         raw_materials: (full.raw_materials || []).map((item) => ({
           product_id: String(item.product_id),
@@ -358,7 +355,6 @@ const ProductionBatchesTab = ({ token, onLogout, warehouses, rawMaterialOptions,
 
   const submitForm = async () => {
     const errors = {};
-    if (!formValues.production_date) errors.production_date = 'Production date is required.';
     formValues.raw_materials.forEach((item, index) => {
       if (!item.product_id) errors[`rm-product-${index}`] = 'Product is required.';
       if (!item.warehouse_id) errors[`rm-warehouse-${index}`] = 'Warehouse is required.';
@@ -373,7 +369,6 @@ const ProductionBatchesTab = ({ token, onLogout, warehouses, rawMaterialOptions,
     try {
       const payload = {
         batch_number: formValues.batch_number || `BATCH-${Date.now()}`,
-        production_date: formValues.production_date,
         remark: formValues.remark,
         raw_materials: formValues.raw_materials.map((item) => ({
           product_id: Number(item.product_id),
@@ -441,7 +436,6 @@ const ProductionBatchesTab = ({ token, onLogout, warehouses, rawMaterialOptions,
   const openComplete = (row) => {
     setMenuOpenId(null);
     setCompleteTarget(row);
-    setCompleteDate(today());
     setCompleteItems([{ product_id: '', warehouse_id: '', quantity: '1', unit_cost: '0', lot_number: '', expiry_date: '' }]);
     setCompleteError('');
   };
@@ -462,24 +456,11 @@ const ProductionBatchesTab = ({ token, onLogout, warehouses, rawMaterialOptions,
       setCompleteError('Every product made needs a product, warehouse, and a quantity greater than zero.');
       return;
     }
-    if (!completeDate) {
-      setCompleteError('Completed date is required.');
-      return;
-    }
-    if (completeDate > today()) {
-      setCompleteError('Completed date cannot be in the future.');
-      return;
-    }
-    if (completeDate < String(completeTarget.production_date || '').slice(0, 10)) {
-      setCompleteError('Completed date cannot be before the production date.');
-      return;
-    }
     setCompleteSaving(true);
     setCompleteError('');
     try {
       await updateProductionBatchStatus(token, completeTarget.id, {
         status: 'completed',
-        completed_date: completeDate,
         finished_goods: completeItems.map((item) => ({
           product_id: Number(item.product_id),
           warehouse_id: Number(item.warehouse_id),
@@ -503,14 +484,14 @@ const ProductionBatchesTab = ({ token, onLogout, warehouses, rawMaterialOptions,
   const columns = [
     { key: 'batch_number', label: 'Batch Number', sortable: true },
     { key: 'status', label: 'Status' },
-    { key: 'production_date', label: 'Production Date' },
-    { key: 'completed_date', label: 'Completed Date' },
+    { key: 'start_date', label: 'Start Date' },
+    { key: 'end_date', label: 'End Date' },
   ];
 
   const renderCell = (row, column) => {
     if (column.key === 'status') return <StatusBadge value={row.status} />;
-    if (column.key === 'production_date') return formatDate(row.production_date);
-    if (column.key === 'completed_date') return formatDate(row.completed_date);
+    if (column.key === 'start_date') return formatDateTime(row.start_date);
+    if (column.key === 'end_date') return formatDateTime(row.end_date);
     return row[column.key] ?? '-';
   };
 
@@ -542,8 +523,6 @@ const ProductionBatchesTab = ({ token, onLogout, warehouses, rawMaterialOptions,
           sortOptions={[
             { label: 'Newest first', value: 'id-desc' },
             { label: 'Oldest first', value: 'id-asc' },
-            { label: 'Production Date (newest)', value: 'production_date-desc' },
-            { label: 'Production Date (oldest)', value: 'production_date-asc' },
             { label: 'Batch Number A-Z', value: 'batch_number-asc' },
             { label: 'Batch Number Z-A', value: 'batch_number-desc' },
           ]}
@@ -591,11 +570,6 @@ const ProductionBatchesTab = ({ token, onLogout, warehouses, rawMaterialOptions,
               <div className="form-field">
                 <label>Batch Number</label>
                 <input type="text" value={formValues.batch_number} placeholder={`BATCH-${Date.now()}`} onChange={(e) => setFormValues((p) => ({ ...p, batch_number: e.target.value }))} />
-              </div>
-              <div className="form-field">
-                <label>Production Date</label>
-                <input type="date" value={formValues.production_date} onChange={(e) => setFormValues((p) => ({ ...p, production_date: e.target.value }))} />
-                {formErrors.production_date ? <div className="field-error">{formErrors.production_date}</div> : null}
               </div>
               <div className="form-field form-field-full">
                 <label>Remark</label>
@@ -658,12 +632,12 @@ const ProductionBatchesTab = ({ token, onLogout, warehouses, rawMaterialOptions,
               <div className="record-summary-header">
                 <div className="record-summary-meta">
                   <StatusBadge value={viewRecord.status} />
-                  <span className="record-summary-date">{formatDate(viewRecord.production_date)}</span>
+                  <span className="record-summary-date">{formatDateTime(viewRecord.start_date)}</span>
                 </div>
               </div>
               <div className="detail-grid">
                 {viewRecord.created_by_name && <div className="detail-item"><span className="detail-label">Created by</span><span className="detail-value">{viewRecord.created_by_name}</span></div>}
-                <div className="detail-item"><span className="detail-label">Completed Date</span><span className="detail-value">{formatDate(viewRecord.completed_date)}</span></div>
+                <div className="detail-item"><span className="detail-label">Ended</span><span className="detail-value">{formatDateTime(viewRecord.end_date)}</span></div>
                 {viewRecord.remark && <div className="detail-item detail-item-full"><span className="detail-label">Remark</span><span className="detail-value">{viewRecord.remark}</span></div>}
               </div>
 
@@ -726,12 +700,6 @@ const ProductionBatchesTab = ({ token, onLogout, warehouses, rawMaterialOptions,
         >
           <div className="procurement-shell">
             {completeError ? <div className="status-banner status-banner-error">{completeError}</div> : null}
-            <div className="procurement-grid">
-              <div className="form-field">
-                <label>Completed Date</label>
-                <input type="date" value={completeDate} min={String(completeTarget.production_date || '').slice(0, 10)} max={today()} onChange={(e) => setCompleteDate(e.target.value)} />
-              </div>
-            </div>
             <div className="procurement-card">
               <div className="procurement-toolbar">
                 <strong>Products Made</strong>

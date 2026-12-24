@@ -3,11 +3,11 @@ const logAction = require('../utils/auditLogger');
 const recordStockTransaction = require('../utils/stockLogger');
 const HttpError = require('../utils/HttpError');
 const { postInventoryVarianceEntry, reverseJournalEntries } = require('../utils/journalPoster');
-const { nowPartsInTimeZone } = require('../utils/dateUtils');
+const { todayUtcIsoDate } = require('../utils/dateUtils');
 const { getWarehouseScope, assertWarehouseAccess, warehouseCondition } = require('../utils/warehouseAccess');
 
 const ALLOWED_SORT = {
-  production_batches: ['id', 'batch_number', 'start_date', 'end_date', 'production_date', 'completed_date', 'status', 'created_at'],
+  production_batches: ['id', 'batch_number', 'start_date', 'end_date', 'status', 'created_at'],
   stock_transfers: ['id', 'transfer_number', 'from_warehouse_id', 'to_warehouse_id', 'date', 'status', 'created_at'],
   stock_adjustments: ['id', 'adjustment_number', 'warehouse_id', 'date', 'created_at'],
 };
@@ -15,25 +15,6 @@ const ALLOWED_SORT = {
 const sanitizeSort = (table, sortBy, fallback) => {
   const allowed = ALLOWED_SORT[table] || [];
   return allowed.includes(sortBy) ? sortBy : fallback;
-};
-
-// Production / completed dates are civil dates picked by the user (migration
-// 041), kept as YYYY-MM-DD strings throughout. A missing one means today in
-// Myanmar, the same default the column has.
-const pad2 = (n) => String(n).padStart(2, '0');
-const todayInMyanmar = () => {
-  const { year, month, day } = nowPartsInTimeZone('Asia/Yangon');
-  return `${year}-${pad2(month)}-${pad2(day)}`;
-};
-const readCivilDate = (value, label) => {
-  if (!value) return todayInMyanmar();
-  const text = String(value);
-  const parsed = /^\d{4}-\d{2}-\d{2}$/.test(text) ? new Date(`${text}T00:00:00Z`) : null;
-  // The round trip rejects days that don't exist, such as 2026-02-30.
-  if (!parsed || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== text) {
-    throw new HttpError(400, `${label} must be a valid date (YYYY-MM-DD).`);
-  }
-  return text;
 };
 
 // Production consumes Raw Material products and outputs Finished Goods and/or
@@ -98,7 +79,7 @@ class InventoryController {
       const safeSortBy = sanitizeSort('production_batches', sortBy, 'start_date');
       const safeOrder = String(order).toUpperCase() === 'ASC' ? 'ASC' : 'DESC';
 
-      const dataQuery = `SELECT * FROM production_batches ${whereClause} ORDER BY ${safeSortBy} ${safeOrder}, id ${safeOrder} LIMIT ${limit} OFFSET ${offset}`;
+      const dataQuery = `SELECT * FROM production_batches ${whereClause} ORDER BY ${safeSortBy} ${safeOrder} LIMIT ${limit} OFFSET ${offset}`;
       const countQuery = `SELECT COUNT(*) FROM production_batches ${whereClause}`;
 
       const [dataResult, countResult] = await Promise.all([db.query(dataQuery, params), db.query(countQuery, params)]);
@@ -142,7 +123,7 @@ class InventoryController {
   };
 
   createBatch = async (req, res) => {
-    const { batch_number, remark, raw_materials, production_date } = req.body;
+    const { batch_number, remark, raw_materials } = req.body;
 
     if (!raw_materials || raw_materials.length === 0) {
       return res.status(400).json({ error: 'At least one raw material is required' });
@@ -155,8 +136,8 @@ class InventoryController {
         await validateProductTypes(client, raw_materials.map((item) => item.product_id), ['Raw Material']);
 
         const batchResult = await client.query(
-          'INSERT INTO production_batches (batch_number, remark, created_by, status, production_date) VALUES ($1, $2, $3, $4, $5) RETURNING *',
-          [batch_number, remark, req.user.id, 'pending', readCivilDate(production_date, 'Production date')]
+          'INSERT INTO production_batches (batch_number, remark, created_by, status) VALUES ($1, $2, $3, $4) RETURNING *',
+          [batch_number, remark, req.user.id, 'pending']
         );
         const batchRecord = batchResult.rows[0];
 
@@ -186,7 +167,7 @@ class InventoryController {
   updateBatch = async (req, res) => {
     try {
       const { id } = req.params;
-      const { batch_number, remark, raw_materials, production_date } = req.body;
+      const { batch_number, remark, raw_materials } = req.body;
 
       if (!raw_materials || raw_materials.length === 0) {
         return res.status(400).json({ error: 'At least one raw material is required' });
@@ -206,8 +187,8 @@ class InventoryController {
         await validateProductTypes(client, raw_materials.map((item) => item.product_id), ['Raw Material']);
 
         const updateResult = await client.query(
-          'UPDATE production_batches SET batch_number = $1, remark = $2, production_date = COALESCE($4::date, production_date) WHERE id = $3 RETURNING *',
-          [batch_number, remark, id, production_date ? readCivilDate(production_date, 'Production date') : null]
+          'UPDATE production_batches SET batch_number = $1, remark = $2 WHERE id = $3 RETURNING *',
+          [batch_number, remark, id]
         );
         const updated = updateResult.rows[0];
 
@@ -259,7 +240,7 @@ class InventoryController {
   // completed adds the products made (finished goods or raw materials); cancelling from in_progress reverses the deduction.
   updateBatchStatus = async (req, res) => {
     const { id } = req.params;
-    const { status, finished_goods, completed_date } = req.body;
+    const { status, finished_goods } = req.body;
     const validTransitions = {
       pending: ['in_progress', 'cancelled'],
       in_progress: ['completed', 'cancelled'],
@@ -273,7 +254,6 @@ class InventoryController {
         }
         const oldBatch = oldBatchResult.rows[0];
         const oldStatus = oldBatch.status;
-        let completedDate = null;
 
         const allowedNext = validTransitions[oldStatus] || [];
         if (!allowedNext.includes(status)) {
@@ -318,16 +298,6 @@ class InventoryController {
           }
           await validateProductTypes(client, finished_goods.map((item) => item.product_id), OUTPUT_PRODUCT_TYPES);
 
-          completedDate = readCivilDate(completed_date, 'Completed date');
-          // Compared in SQL so the DATE never passes through a JS Date.
-          const dateCheck = await client.query(
-            'SELECT $1::date < production_date AS too_early FROM production_batches WHERE id = $2',
-            [completedDate, id]
-          );
-          if (dateCheck.rows[0].too_early) {
-            throw new HttpError(400, 'Completed date cannot be before the production date.');
-          }
-
           let finishedGoodsValue = 0;
           for (const item of finished_goods) {
             await client.query(
@@ -366,7 +336,7 @@ class InventoryController {
           // variance (finished-goods value != raw-material cost) hits P&L.
           // See journalPoster.postInventoryVarianceEntry.
           await postInventoryVarianceEntry(client, {
-            date: completedDate,
+            date: todayUtcIsoDate(),
             referenceType: 'production_batch',
             referenceId: id,
             description: `Production Batch ${oldBatch.batch_number} completed`,
@@ -376,7 +346,7 @@ class InventoryController {
           });
         }
 
-        const result = await client.query('UPDATE production_batches SET status = $1, end_date = CURRENT_TIMESTAMP, completed_date = $3 WHERE id = $2 RETURNING *', [status, id, completedDate]);
+        const result = await client.query('UPDATE production_batches SET status = $1, end_date = CURRENT_TIMESTAMP WHERE id = $2 RETURNING *', [status, id]);
         await logAction(req.user.id, 'UPDATE', 'production_batches', id, oldBatch, result.rows[0], client);
         return result.rows[0];
       });
